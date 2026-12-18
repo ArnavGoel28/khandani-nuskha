@@ -193,24 +193,41 @@ def complete_ingredients(recipe):
     return recipe
 
 
+def _names_overlap(a, b):
+    return bool(set(_stem(a or "").split()) & set(_stem(b or "").split()))
+
+
+def _fact_numbers(f):
+    est = f.get("estimate") or {}
+    nums = numbers_in(est.get("label", ""))
+    return nums | {float(est[k]) for k in ("low", "high") if isinstance(est.get(k), (int, float))}
+
+
 def check_recipe(recipe, said_text, facts):
-    """Flag any ingredient amount whose numbers don't come from her words or the facts.
+    """Code, not the model, decides each ingredient's source, from where its numbers really are:
+    shown   - a confirmed on-screen caption that names this ingredient
+    estimated - our frame estimate for this ingredient
+    said    - the cook's words
+    unverified - nowhere: flagged as a problem.
     Returns the recipe with 'verified' set per ingredient and a list of problems."""
-    allowed = numbers_in(said_text)
-    for f in facts:
-        est = f.get("estimate") or {}
-        allowed |= numbers_in(est.get("label", ""))
-        allowed |= {float(est[k]) for k in ("low", "high") if isinstance(est.get(k), (int, float))}
-        allowed |= numbers_in(f.get("caption", ""))
+    said = numbers_in(said_text)
     problems = []
     for ing in recipe.get("ingredients", []):
-        if ing.get("source") in ("caption", "on screen", "screen"):
+        name, amount = str(ing.get("name", "")), str(ing.get("amount", ""))
+        nums = numbers_in(amount)
+        mine = [f for f in facts if _names_overlap(f.get("ingredient") or f.get("caption"), name)]
+        if not nums:   # words only ("a handful", "as the cook judges it"): nothing numeric to trace
+            ing["source"] = "unknown" if "judge" in amount.lower() else "said"
+        elif any(nums <= numbers_in(f.get("caption", "")) for f in mine if f.get("caption")):
             ing["source"] = "shown"
-        extra = numbers_in(str(ing.get("amount", ""))) - allowed
-        ing["verified"] = not extra
-        if extra:
-            problems.append(f"{ing.get('name')}: {sorted(extra)} not found in the cook's words or measurements")
+        elif any(nums <= _fact_numbers(f) for f in mine if f.get("estimate")):
+            ing["source"] = "estimated"
+        elif nums <= said:
+            ing["source"] = "said"
+        else:
             ing["source"] = "unverified"
+            problems.append(f"{name}: {sorted(nums - said)} not found in the cook's words or measurements")
+        ing["verified"] = ing["source"] != "unverified"
     recipe["ingredients"] = tidy_ingredients(recipe.get("ingredients", []))
     complete_ingredients(recipe)
     return recipe, problems

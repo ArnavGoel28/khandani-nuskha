@@ -72,7 +72,7 @@ class Numbers(unittest.TestCase):
 
     def test_check_flags_invented_amounts(self):
         said = "कढ़ाई में चार टेबल स्पून घी डाल दे 250 ग्राम मावा एक कप दूध"
-        facts = [{"estimate": {"low": 12, "high": 16, "label": "about 2.4–3.2 tsp"}}]
+        facts = [{"ingredient": "salt", "estimate": {"low": 12, "high": 16, "label": "about 2.4–3.2 tsp"}}]
         recipe = {"ingredients": [
             {"name": "ghee", "amount": "4 tbsp"},
             {"name": "mawa", "amount": "250 g"},
@@ -85,6 +85,23 @@ class Numbers(unittest.TestCase):
         self.assertEqual(verified, {"ghee": True, "mawa": True, "milk": True, "salt": True,
                                     "sugar": False, "dry fruits": True})
         self.assertEqual(out["ingredients"][4]["source"], "unverified")
+        self.assertEqual(len(problems), 1)
+
+
+class Sources(unittest.TestCase):
+    """From the Shahi Paneer run: Nova marked a frame estimate as 'said'."""
+    def test_code_decides_the_badge(self):
+        facts = [{"ingredient": "ghee", "estimate": {"low": 40.0, "high": 70.0, "unit": "ml", "label": "about 40–70 ml"}},
+                 {"ingredient": "mustard oil", "caption": "2 Laddle Mustard Oil", "estimate": None},
+                 {"ingredient": "Onion", "caption": "3 Onions", "estimate": None}]
+        r = {"ingredients": [{"name": "Ghee", "amount": "about 40–70 ml", "source": "said"},
+                             {"name": "Mustard Oil", "amount": "2 Laddle", "source": "said"},
+                             {"name": "Tomato", "amount": "3", "source": "shown"},
+                             {"name": "Paneer", "amount": "as the cook judges it", "source": "said"},
+                             {"name": "Cardamom", "amount": "6 pods", "source": "said"}]}
+        r, problems = check_recipe(r, "एक प्याज के लिए तीन टमाटर", facts)
+        self.assertEqual([i["source"] for i in r["ingredients"]],
+                         ["estimated", "shown", "said", "unknown", "unverified"])
         self.assertEqual(len(problems), 1)
 
 

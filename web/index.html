@@ -35,11 +35,31 @@
     <h1>Her recipe was never written down. It was in her hands.</h1>
     <p class="lede">Give us a video of someone cooking by feel. We'll listen for <i>thoda sa</i>, <i>jab tak</i> and
       <i>itna</i>, look closely at exactly those moments, and write it down for a first-time cook.</p>
-    <label class="pick">
-      <input id="file" type="file" accept="video/*">
-      <span>Choose a cooking video</span>
-    </label>
+    <!-- Signed out: email + password. Making a recipe costs money, so it needs an account. -->
+    <form id="signin" class="signin" novalidate>
+      <p class="note">Sign in to write a recipe from your own video. Reading this diary needs no account.</p>
+      <label>Email <input id="email" type="email" autocomplete="username" required></label>
+      <label>Password <input id="password" type="password" autocomplete="current-password" minlength="8" required></label>
+      <p class="row"><button type="submit" class="ink">Sign in</button> <button type="button" id="signup" class="ink">Create account</button></p>
+    </form>
+    <!-- Just signed up: the code Cognito emailed. -->
+    <form id="verify" class="signin" hidden novalidate>
+      <p class="note">We emailed a code to <b id="verify-email"></b>. Type it here.</p>
+      <label>Code <input id="code" inputmode="numeric" autocomplete="one-time-code" required></label>
+      <p class="row"><button type="submit" class="ink">Confirm</button> <button type="button" id="resend" class="ink">Send it again</button></p>
+    </form>
+    <!-- Signed in: the video picker and what's left today. -->
+    <div id="maker" hidden>
+      <p class="note">Signed in as <b id="who"></b> · <button type="button" id="signout" class="link">sign out</button></p>
+      <label class="pick">
+        <input id="file" type="file" accept="video/mp4,video/quicktime">
+        <span>Choose a cooking video</span>
+      </label>
+      <p id="quota" class="note"></p>
+    </div>
     <p id="stage" class="stage" role="status" aria-live="polite"></p>
+    <p class="note privacy">Your video is deleted from our servers within a day and the transcript within a week.
+      The recipe stays in this browser; our copy is deleted after 30 days.</p>
   </div>
 
   <div id="player" class="player" hidden>
@@ -48,6 +68,7 @@
   </div>
 
   <script src="config.js"></script>
+  <script src="auth.js"></script>
   <script src="music.js"></script>
   <script src="samples.js"></script>
   <script src="flip.js"></script>

@@ -2,6 +2,7 @@
 // The page is a diary: content is laid out onto fixed pages that turn, never scroll.
 const API = window.NUSKHA_API.replace(/\/$/, "");
 const MAX_FRAMES = 40;           // matches the server cap
+const FRAME_BYTES = 4_000_000;   // all frames together, as base64: well under Lambda's 6 MB request limit
 const $ = (s) => document.querySelector(s);
 const video = $("#video"), book = $("#book"), cover = $("#cover");
 const intro = [...$("#intro-src").children];   // first-page blocks, moved onto pages at layout time
@@ -195,10 +196,17 @@ $("#file").addEventListener("change", (e) => e.target.files[0] && run(e.target.f
 async function run(file) {
   const t0 = performance.now();
   show(chapterStart.intro);
+  $("#file").value = "";                               // choosing the same file again still works
   try {
+    if (!Auth.signedIn) throw new Error("sign in first");
     stage("Opening the video…");
     video.src = URL.createObjectURL(file);
     await once(video, "loadedmetadata");
+    // The server checks the real length too; this just saves uploading a video it would refuse.
+    const left = await api("GET", "/me");
+    if (video.duration > left.max_video_minutes * 60) throw new Error(`videos can be at most ${left.max_video_minutes} minutes`);
+    if (!left.videos_left || video.duration > left.minutes_left * 60 + 59)
+      throw new Error("you've reached today's limit. Try again tomorrow.");
 
     stage("Uploading straight to S3…");
     const job = await api("POST", "/jobs");
@@ -210,7 +218,7 @@ async function run(file) {
     if (!up || !up.ok) throw new Error("the upload didn't go through" + (up ? ` (${up.status})` : ""));
 
     stage("Listening to her…");
-    await api("POST", `/jobs/${job.id}/transcribe`, { duration: video.duration });
+    await api("POST", `/jobs/${job.id}/transcribe`);
     let st;
     do {
       await sleep(4000);
@@ -228,6 +236,7 @@ async function run(file) {
     await saveEntry({ id: job.id, saved: Date.now(), recipe, shots });
     entries = [...SAMPLES, ...await loadEntries()];
     stage("Written down. Turn the page →");
+    refreshQuota();
     layout();
     show(chapterStart[job.id]);
   } catch (err) {
@@ -238,20 +247,25 @@ async function run(file) {
 // Grab frames only at the moments her words point to. State cues also get a colour reading.
 async function capture(cues) {
   const frames = {}, colours = {}, shots = {};
-  let budget = MAX_FRAMES;
+  let budget = MAX_FRAMES, bytes = 0;
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   for (const [i, cue] of cues.entries()) {
     const times = cue.frames.slice(0, Math.max(0, Math.min(cue.frames.length, budget)));
     budget -= times.length;
     for (const t of times) {
+      if (bytes > FRAME_BYTES) break;
       video.currentTime = t;
       await once(video, "seeked");
-      const w = Math.min(640, video.videoWidth), h = Math.round(w * video.videoHeight / video.videoWidth);
+      // 512 px is plenty to judge a ladle or a colour, and Nova charges for images by size
+      const w = Math.min(512, video.videoWidth), h = Math.round(w * video.videoHeight / video.videoWidth);
       canvas.width = w; canvas.height = h;
       ctx.drawImage(video, 0, 0, w, h);
-      const jpg = canvas.toDataURL("image/jpeg", 0.7);
-      (frames[i] ||= []).push(jpg.split(",")[1]);
+      const jpg = canvas.toDataURL("image/jpeg", 0.65);
+      const b64 = jpg.split(",")[1];
+      if (bytes + b64.length > FRAME_BYTES) break;
+      bytes += b64.length;
+      (frames[i] ||= []).push(b64);
       (shots[i] ||= []).push(jpg);
       if (cue.kind === "state") (colours[i] ||= []).push(centreColour(ctx, w, h));
     }
@@ -332,14 +346,18 @@ function hear(t) {
 }
 function stage(msg, bad) { const s = $("#stage"); s.textContent = msg; s.classList.toggle("bad", !!bad); }
 async function api(method, path, body) {
+  const headers = { "content-type": "application/json" };
+  const token = await Auth.token();
+  if (token) headers.authorization = `Bearer ${token}`;
   let r;
   try {
-    r = await fetch(API + path, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) });
+    r = await fetch(API + path, { method, headers, body: body && JSON.stringify(body) });
   } catch {  // the browser only says "Failed to fetch": say what it means
-    throw new Error("can't reach the Khandani Nuskha server. If you're running this page locally, the backend only works once it's deployed to AWS.");
+    throw new Error("can't reach the Khandani Nuskha server. Check your connection and try again.");
   }
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.error || r.status);
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { Auth.forget(); showAuth(); }
+  if (!r.ok) throw new Error(j.error || `the server said ${r.status}`);
   return j;
 }
 function html(s) { const t = document.createElement("template"); t.innerHTML = s.trim(); return t.content.firstElementChild; }
@@ -348,9 +366,66 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+// ---------- signing in (only needed to make a recipe) ----------
+let pendingEmail = "";
+function showAuth(state = Auth.signedIn ? "in" : "out") {
+  $("#signin").hidden = state !== "out";
+  $("#verify").hidden = state !== "verify";
+  $("#maker").hidden = state !== "in";
+  $("#who").textContent = Auth.email;
+  $("#verify-email").textContent = pendingEmail;
+  if (state === "in") refreshQuota();
+  if (leaves.length > 1) layout();                     // the first page changed height: lay the diary out again
+}
+async function refreshQuota() {
+  try {
+    const q = await api("GET", "/me");
+    $("#quota").textContent = q.videos_left
+      ? `Today you can make ${q.videos_left} more recipe${q.videos_left > 1 ? "s" : ""}, up to ${q.minutes_left} minutes of video (${q.max_video_minutes} min per video).`
+      : "You've made today's recipes. Come back tomorrow.";
+  } catch { $("#quota").textContent = ""; }
+}
+async function busy(form, fn) {
+  const buttons = form.querySelectorAll("button");
+  buttons.forEach((b) => (b.disabled = true));
+  stage("");
+  try { await fn(); } catch (e) {
+    if (e.type === "UserNotConfirmedException") { pendingEmail = $("#email").value.trim(); showAuth("verify"); stage("Confirm your email first: we sent you a code."); }
+    else stage(e.message, true);
+  } finally { buttons.forEach((b) => (b.disabled = false)); }
+}
+const creds = () => {
+  const email = $("#email").value.trim(), password = $("#password").value;
+  if (!/^\S+@\S+\.\S+$/.test(email)) throw new Error("Type your email address.");
+  if (password.length < 8) throw new Error("Use a password of at least 8 characters.");
+  return [email, password];
+};
+$("#signin").addEventListener("submit", (e) => {
+  e.preventDefault();
+  busy(e.target, async () => { await Auth.signIn(...creds()); $("#password").value = ""; showAuth("in"); });
+});
+$("#signup").addEventListener("click", () => busy($("#signin"), async () => {
+  const [email, password] = creds();
+  await Auth.signUp(email, password);
+  pendingEmail = email;
+  showAuth("verify");
+}));
+$("#verify").addEventListener("submit", (e) => {
+  e.preventDefault();
+  busy(e.target, async () => {
+    await Auth.confirm(pendingEmail, $("#code").value);
+    $("#code").value = "";
+    if ($("#password").value) { await Auth.signIn(pendingEmail, $("#password").value); $("#password").value = ""; showAuth("in"); }
+    else { $("#email").value = pendingEmail; showAuth("out"); stage("Email confirmed. Sign in now."); }
+  });
+});
+$("#resend").addEventListener("click", () => busy($("#verify"), async () => { await Auth.resend(pendingEmail); stage("Sent again. Check your inbox (and spam)."); }));
+$("#signout").addEventListener("click", async () => { await Auth.signOut(); showAuth("out"); stage("Signed out."); });
+
 // Wait for the handwriting font, or pages get measured in the wrong font and overflow.
 (async () => {
   await document.fonts.ready;
   entries = [...SAMPLES, ...await loadEntries().catch(() => [])];
+  showAuth();
   layout();
 })();

@@ -1,8 +1,8 @@
-# Andaaz Se · अंदाज़ से
+# Khandani Nuskha · ख़ानदानी नुस्ख़ा
 
 Her recipe was never written down. It was in her hands.
 
-Andaaz Se turns a video of someone cooking by feel into a recipe a first-time cook can follow. It listens
+Khandani Nuskha turns a video of someone cooking by feel into a recipe a first-time cook can follow. It listens
 for the vague words (*thoda sa*, *jab tak*, *itna*), looks closely at exactly those moments in the
 video, and writes the recipe into an old diary, marking which amounts she said, which were estimated
 from the video, and which it could not check.

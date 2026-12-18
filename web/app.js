@@ -1,6 +1,6 @@
-// Andaaz Se: the browser does the heavy lifting (frames, colours) so the server stays tiny.
+// Khandani Nuskha: the browser does the heavy lifting (frames, colours) so the server stays tiny.
 // The page is a diary: content is laid out onto fixed pages that turn, never scroll.
-const API = window.ANDAAZ_API.replace(/\/$/, "");
+const API = window.NUSKHA_API.replace(/\/$/, "");
 const MAX_FRAMES = 40;           // matches the server cap
 const $ = (s) => document.querySelector(s);
 const video = $("#video"), book = $("#book"), cover = $("#cover");
@@ -10,7 +10,7 @@ const live = new Set();          // recipes whose video is open in this tab, so 
 
 // ---------- saved recipes: IndexedDB keeps them, frames included, on this device ----------
 const db = new Promise((res, rej) => {
-  const r = indexedDB.open("andaaz", 1);
+  const r = indexedDB.open("nuskha", 1);
   r.onupgradeneeded = () => r.result.createObjectStore("recipes", { keyPath: "id" });
   r.onsuccess = () => res(r.result);
   r.onerror = () => rej(r.error);
@@ -336,7 +336,7 @@ async function api(method, path, body) {
   try {
     r = await fetch(API + path, { method, headers: { "content-type": "application/json" }, body: body && JSON.stringify(body) });
   } catch {  // the browser only says "Failed to fetch": say what it means
-    throw new Error("can't reach the Andaaz Se server. If you're running this page locally, the backend only works once it's deployed to AWS.");
+    throw new Error("can't reach the Khandani Nuskha server. If you're running this page locally, the backend only works once it's deployed to AWS.");
   }
   const j = await r.json();
   if (!r.ok) throw new Error(j.error || r.status);

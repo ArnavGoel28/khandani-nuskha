@@ -72,7 +72,7 @@ def start(jid, body):
         raise ValueError("video must be between 5 seconds and 30 minutes")
     _put_json(f"jobs/{jid}/meta.json", {"duration": duration, "started": time.time()})
     transcribe.start_transcription_job(
-        TranscriptionJobName=f"andaaz-{jid}",
+        TranscriptionJobName=f"nuskha-{jid}",
         Media={"MediaFileUri": f"s3://{BUCKET}/uploads/{jid}/video.mp4"},
         OutputBucketName=BUCKET, OutputKey=f"jobs/{jid}/transcript.json",
         IdentifyMultipleLanguages=True, LanguageOptions=["hi-IN", "en-IN"])
@@ -84,7 +84,7 @@ def status(jid):
         return _get_json(f"jobs/{jid}/cues.json")  # already done: serve the cached answer
     except s3.exceptions.NoSuchKey:
         pass
-    job = transcribe.get_transcription_job(TranscriptionJobName=f"andaaz-{jid}")["TranscriptionJob"]
+    job = transcribe.get_transcription_job(TranscriptionJobName=f"nuskha-{jid}")["TranscriptionJob"]
     st = job["TranscriptionJobStatus"]
     if st != "COMPLETED":
         return {"id": jid, "status": st.lower(), "reason": job.get("FailureReason")}

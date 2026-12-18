@@ -1,6 +1,6 @@
 > Written on 18 Dec 2026, before the demo footage was chosen. "Riya" and "dadi" are an imagined user, not real people. The demo uses Nisha Madhulika's public YouTube video (credited in the README); we do not present her as anyone's dadi.
 
-# Andaaz Se: build plan
+# Khandani Nuskha: build plan (written under the working name "Andaaz Se")
 
 **Approved 18 Dec:** building solo; Recipe register look; the speech-decides-where-to-look approach. Footage will come from YouTube (licence rules in section 5).
 

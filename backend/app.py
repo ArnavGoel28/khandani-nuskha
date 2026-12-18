@@ -17,12 +17,13 @@ from botocore.config import Config
 import guard
 from andaaz import find_cues, frame_times, words_from_transcribe
 from media import NotAVideo, video_info
-from recipe import (OCR_PROMPT, RECIPE_PROMPT, amount_fact, caption_confirmed, check_recipe,
+from recipe import (FINALE_PROMPT, OCR_PROMPT, finale_pick, RECIPE_PROMPT, amount_fact, caption_confirmed, check_recipe,
                     is_amount_caption, look_prompt, parse_json, state_fact, state_prompt)
 
 BUCKET = os.environ["BUCKET"]
 MODEL = os.environ.get("MODEL_ID", "apac.amazon.nova-lite-v1:0")
 MAX_FRAMES = 40                       # hard cap per recipe: cost guard
+MAX_FINALE = 8                        # candidate frames for "your dish should look like this"
 MAX_FRAME_BYTES = 200_000
 MAX_VIDEO_BYTES = 200 * 1024 * 1024
 
@@ -201,6 +202,11 @@ def look(jid, meta, body):
     draft = parse_json(_converse([], RECIPE_PROMPT.format(
         said=said, facts=json.dumps(facts, ensure_ascii=False)), usage, 2000)) or {}
     recipe, problems = check_recipe(draft, said, facts)
+    finale = body.get("finale") or []
+    if isinstance(finale, list) and 0 < len(finale) <= MAX_FINALE:
+        imgs = [_jpeg(b) for b in finale]
+        prompt = FINALE_PROMPT.format(n=len(imgs), title=recipe.get("title") or "this dish")
+        recipe["finale"] = finale_pick(parse_json(_converse(imgs, prompt, usage, 30, labels=True)), len(imgs))
     recipe.update({"id": jid, "facts": facts, "problems": problems, "duration": job["duration"],
                    "metrics": {"frames_sent": sum(len(v) for v in frames.values()),
                                "look_s": round(time.time() - t0, 1),
@@ -209,8 +215,12 @@ def look(jid, meta, body):
     return recipe
 
 
-def _converse(images, prompt, usage, max_tokens):
-    content = [{"image": {"format": "jpeg", "source": {"bytes": b}}} for b in images]
+def _converse(images, prompt, usage, max_tokens, labels=False):
+    content = []
+    for k, b in enumerate(images, 1):
+        if labels:
+            content.append({"text": f"Frame {k}:"})
+        content.append({"image": {"format": "jpeg", "source": {"bytes": b}}})
     content.append({"text": prompt})
     r = bedrock.converse(modelId=MODEL, messages=[{"role": "user", "content": content}],
                          inferenceConfig={"maxTokens": max_tokens, "temperature": 0})

@@ -2,7 +2,8 @@
 // The page is a diary: content is laid out onto fixed pages that turn, never scroll.
 const API = window.NUSKHA_API.replace(/\/$/, "");
 const MAX_FRAMES = 40;           // matches the server cap
-const FRAME_BYTES = 4_000_000;   // all frames together, as base64: well under Lambda's 6 MB request limit
+const FRAME_BYTES = 3_600_000;   // cue frames; the finale candidates add about 0.3 MB
+const FINALE_FRAMES = 8;   // all frames together, as base64: well under Lambda's 6 MB request limit
 const $ = (s) => document.querySelector(s);
 const video = $("#video"), book = $("#book"), cover = $("#cover");
 const intro = [...$("#intro-src").children];   // first-page blocks, moved onto pages at layout time
@@ -229,11 +230,14 @@ async function run(file) {
     stage(`Found ${st.cues.length} andaaz moments. Looking closely…`);
     const { frames, colours, shots } = await capture(st.cues);
 
+    const finale = await finaleCandidates(st.duration);
     stage("Writing it down…");
-    const recipe = await api("POST", `/jobs/${job.id}/look`, { frames, colours });
+    const recipe = await api("POST", `/jobs/${job.id}/look`, { frames, colours, finale: finale.map((j) => j.split(",")[1]) });
+    stage("Pasting in the photos…");
+    const pics = await stepPhotos(recipe, finale);
     recipe.metrics.total_s = Math.round((performance.now() - t0) / 1000);
     live.add(job.id);
-    await saveEntry({ id: job.id, saved: Date.now(), recipe, shots });
+    await saveEntry({ id: job.id, saved: Date.now(), recipe, shots, ...pics });
     entries = [...SAMPLES, ...await loadEntries()];
     stage("Written down. Turn the page →");
     refreshQuota();
@@ -273,6 +277,36 @@ async function capture(cues) {
   return { frames, colours, shots };
 }
 
+// One still at a time, at most `width` px wide.
+async function still(t, width, quality) {
+  video.currentTime = Math.max(0, Math.min(t, video.duration - 0.1));
+  await once(video, "seeked");
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.min(width, video.videoWidth);
+  canvas.height = Math.round(canvas.width * video.videoHeight / video.videoWidth);
+  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL("image/jpeg", quality);
+}
+
+// Candidates for the finished dish: spread over the last 30% of the video. Nova picks one.
+async function finaleCandidates(duration) {
+  const out = [];
+  for (let k = 0; k < FINALE_FRAMES; k++) out.push(await still(duration * (0.7 + 0.29 * k / (FINALE_FRAMES - 1)), 384, 0.6));
+  return out;
+}
+
+// A photo for every step, taken in the browser from the video itself: no upload, no model, no cost.
+async function stepPhotos(recipe, finale) {
+  const stepShots = [];
+  for (const s of recipe.steps || []) stepShots.push(s.t == null ? null : await still(s.t + 2, 480, 0.7));
+  let finalShot = null;
+  if (recipe.finale != null) {
+    const t = video.duration * (0.7 + 0.29 * recipe.finale / (FINALE_FRAMES - 1));
+    finalShot = await still(t, 960, 0.8);          // the picked frame again, big enough for the closing page
+  }
+  return { stepShots, finalShot };
+}
+
 // Average colour of the middle of the frame: where the pan usually is.
 function centreColour(ctx, w, h) {
   const { data } = ctx.getImageData(w * 0.3, h * 0.3, w * 0.4, h * 0.4);
@@ -293,7 +327,7 @@ function contentsBlocks() {
   })];
 }
 
-function recipeBlocks({ id, recipe: r, shots = {}, sample }) {
+function recipeBlocks({ id, recipe: r, shots = {}, stepShots = [], finalShot, sample }) {
   const hearBtn = (t, label) => (live.has(id) && t != null ? `<button class="hear" data-t="${t}">▶ ${label}</button>` : "");
   const facts = r.facts || [], m = r.metrics || {}, problems = r.problems || [];
   const blocks = [
@@ -306,8 +340,14 @@ function recipeBlocks({ id, recipe: r, shots = {}, sample }) {
     html(`<h2>How it's done</h2>`),
     ...(r.steps || []).map((s, n) => {
       const f = s.cue == null ? null : facts[s.cue];
-      return html(`<div class="step"><p><span class="num">${n + 1}.</span>${esc(s.text)} ${hearBtn(s.t, fmt(s.t))}</p>${f ? factHtml(f, shots[s.cue]) : ""}</div>`);
+      const cuePics = f ? shots[s.cue] || [] : [];
+      const photo = !cuePics.length && stepShots[n]          // the cue's own frames already show this step
+        ? `<figure class="print side"><img src="${stepShots[n]}" alt="step ${n + 1} in the video"></figure>` : "";
+      return html(`<div class="step">${photo}<p><span class="num">${n + 1}.</span>${esc(s.text)} ${hearBtn(s.t, fmt(s.t))}</p>${f ? factHtml(f, cuePics) : ""}</div>`);
     }),
+    ...(finalShot ? [html(`<div class="ready"><h2>Your ${esc(r.title || "dish")} is ready</h2>
+      <p>It should look like this:</p>
+      <figure class="print final"><img src="${finalShot}" alt="the finished ${esc(r.title || "dish")} in the video"></figure></div>`)] : []),
     html(`<footer class="metrics"><p>${m.frames_sent ?? "?"} frames looked at, not ${Math.round(r.duration || 0)} seconds of video ·
       ${m.calls ?? "?"} model calls · ${(m.inputTokens || 0) + (m.outputTokens || 0)} tokens · ${m.total_s ?? "?"}s start to finish</p>
       ${problems.length ? `<p class="warn">Checked and flagged: ${problems.map(esc).join("; ")}</p>` : ""}</footer>`),

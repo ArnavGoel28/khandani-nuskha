@@ -1,7 +1,7 @@
 import sys, unittest, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
 
-from recipe import check_steps, complete_ingredients, tidy_ingredients, caption_confirmed, is_amount_caption, parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
+from recipe import finale_pick, check_steps, complete_ingredients, tidy_ingredients, caption_confirmed, is_amount_caption, parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
 
 CUE = {"phrase": "थोड़ा सा", "kind": "amount", "start": 42.0, "end": 42.6, "look": [40, 44.6]}
 
@@ -130,6 +130,15 @@ class Sources(unittest.TestCase):
         self.assertEqual([i["source"] for i in r["ingredients"]],
                          ["estimated", "shown", "said", "unknown", "unverified"])
         self.assertEqual(len(problems), 1)
+
+
+class Finale(unittest.TestCase):
+    def test_pick_is_checked(self):
+        self.assertEqual(finale_pick({"frame": 3}, 8), 2)
+        self.assertIsNone(finale_pick({"frame": None}, 8))
+        self.assertIsNone(finale_pick({"frame": 9}, 8))
+        self.assertIsNone(finale_pick({"frame": True}, 8))
+        self.assertIsNone(finale_pick(None, 8))
 
 
 class SaagFixes(unittest.TestCase):

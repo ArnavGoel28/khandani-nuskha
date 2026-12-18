@@ -80,6 +80,19 @@ def parse_json(text):
         return None
 
 
+# Frames go in labelled "Frame 1:".. (unlabelled, Nova picked a frame of the cook eating).
+FINALE_PROMPT = """These {n} frames, labelled Frame 1 to Frame {n}, are from the end of a cooking video for "{title}".
+Pick the frame that shows the finished dish on its own: cooked, in a serving bowl, plate or the pot, filling much
+of the picture. Not a frame of a person talking or eating, and not a frame of an ingredient still being added.
+Reply with JSON only: {{"frame": <number, or null if none>}}"""
+
+
+def finale_pick(look, n):
+    """The model's choice as a 0-based index into the frames, or None."""
+    k = (look or {}).get("frame")
+    return k - 1 if isinstance(k, int) and not isinstance(k, bool) and 1 <= k <= n else None
+
+
 OCR_PROMPT = "Copy the text printed on this image, exactly as written. If there is none, reply NONE."
 TIME_WORDS = re.compile(r"\b(min|mins|minute|minutes|sec|secs|second|seconds|hour|hours|hr|hrs)\b|मिनट|सेकंड|घंटे", re.I)
 

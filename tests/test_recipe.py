@@ -20,6 +20,23 @@ class Facts(unittest.TestCase):
         self.assertEqual(f["estimate"]["label"], "about 2.4–3.2 tsp")
         self.assertEqual(f["ingredient"], "ghee")
 
+    def test_caption_on_screen_wins(self):
+        f = amount_fact(CUE, {"vessel": "ladle", "fill": "full", "count": 3, "ingredient": "mustard oil",
+                              "caption": "2 Laddle Mustard Oil", "confidence": "high"})
+        self.assertEqual(f["caption"], "2 Laddle Mustard Oil")
+        self.assertIsNone(f["estimate"])
+        r, problems = check_recipe({"ingredients": [{"name": "mustard oil", "amount": "2 ladles", "source": "shown"}]}, "", [f])
+        self.assertEqual(problems, [])
+
+    def test_caption_without_amount_is_ignored(self):
+        f = amount_fact(CUE, {"vessel": "ladle", "fill": "full", "count": 1, "caption": "Shahi Paneer"})
+        self.assertNotIn("caption", f)
+        self.assertIsNotNone(f["estimate"])
+
+    def test_liquid_is_never_heaped(self):
+        f = amount_fact(CUE, {"vessel": "ladle", "fill": "heaped", "count": 1, "ingredient": "Ghee"})
+        self.assertEqual((f["estimate"]["low"], f["estimate"]["high"]), (40.0, 70.0))
+
     def test_amount_bad_model_output_is_unknown(self):
         f = amount_fact(CUE, {"vessel": "bucket", "fill": "lots", "count": "two", "confidence": "sure"})
         self.assertIsNone(f["estimate"])

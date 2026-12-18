@@ -320,6 +320,7 @@ function factHtml(f, pics = []) {
   const prints = pics.map((src) => `<figure class="print"><img src="${src}" alt="frame from the video"></figure>`).join("");
   const tape = prints ? `<div class="tape">${prints}</div>` : "";
   if (f.kind === "amount") {
+    if (f.caption) return `${tape}<p>The cook said <b>${esc(f.said)}</b>. The video shows <b>${esc(f.caption)}</b>.</p>`;
     return `${tape}<p>The cook said <b>${esc(f.said)}</b>. ${f.estimate ? `That's <b>${esc(f.estimate.label)}</b>` : "We couldn't see how much"}
       ${f.seen ? ` — ${esc(f.seen)}` : ""} <i>(estimated from the video, ${esc(f.confidence)} confidence)</i></p>`;
   }
@@ -332,7 +333,7 @@ function factHtml(f, pics = []) {
 }
 
 function badge(g) {
-  const map = { said: ["heard", "said in the video"], estimated: ["est", "estimated from the video"],
+  const map = { said: ["heard", "said in the video"], shown: ["heard", "shown in the video"], estimated: ["est", "estimated from the video"],
                 unknown: ["?", "not said: judge it yourself"], unverified: ["!", "couldn't verify this number"] };
   const [cls, title] = map[g.source] || map.unknown;
   return `<span class="badge ${cls}" title="${title}">${title}</span>`;

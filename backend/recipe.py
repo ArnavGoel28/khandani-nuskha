@@ -9,11 +9,15 @@ from quantity import VESSELS, FILL, estimate
 
 LOOK_PROMPT = """These {n} frames are from a home cooking video, around the moment the cook says: "{said}".
 The cook is measuring by feel. Look at the cook's hands and any vessel or spoon.
+The frames are one moment, a second or two apart: the same pour seen in several frames counts once.
+A ladle (karchi) has a deep round cup on a long handle. A teaspoon or tablespoon is small and shallow.
+A katori is a small bowl. Pick the smallest vessel that matches what you see.
 Reply with JSON only, no prose:
 {{"ingredient": "<short English name, or null>",
   "vessel": one of {vessels} or "none",
   "fill": one of {fills},
-  "count": <how many times the cook adds it, integer 1-10>,
+  "count": <separate pours or scoops you actually see; usually 1>,
+  "caption": "<an amount written on screen, copied exactly (e.g. "2 Laddle Mustard Oil"), or null>",
   "seen": "<one short sentence of what is visible>",
   "confidence": "high" | "medium" | "low"}}"""
 
@@ -28,11 +32,13 @@ The cook is cooking until something visible changes. Reply with JSON only:
 RECIPE_PROMPT = """You are writing down a family recipe from a cooking video, for a first-time cook.
 Below is what the cook said (time in seconds: words), and FACTS measured from the video.
 Write in simple English. Keep the cook's own Hindi words in brackets where they carry meaning.
-Use ONLY quantities that appear in the cook's words or in FACTS. If an amount is unknown, write "as the cook judges it".
+Use ONLY quantities that appear in the cook's words or in FACTS. A fact's "caption" is the amount written
+on screen in the video: use it as that ingredient's amount, with source "shown".
+Never add a step the cook does not do or say. If an amount is unknown, write "as the cook judges it".
 List each ingredient once. Water, gravy and the mixture in the pan are not ingredients.
 Reply with JSON only:
 {{"title": "...",
-  "ingredients": [{{"name": "...", "amount": "...", "source": "said" | "estimated" | "unknown", "t": <seconds or null>}}],
+  "ingredients": [{{"name": "...", "amount": "...", "source": "said" | "shown" | "estimated" | "unknown", "t": <seconds or null>}}],
   "steps": [{{"text": "...", "t": <seconds where it happens>, "cue": <FACTS index or null>}}]}}
 
 WHAT THE COOK SAID:
@@ -66,6 +72,9 @@ def parse_json(text):
         return None
 
 
+LIQUIDS = ("oil", "ghee", "water", "milk", "cream", "butter", "juice", "vinegar", "sauce")
+
+
 def amount_fact(cue, look):
     """Combine a cue and the model's look into a fact. The quantity comes from the table, not the model."""
     fact = {"kind": "amount", "said": cue["phrase"], "t": cue["start"], "seen": None,
@@ -75,8 +84,15 @@ def amount_fact(cue, look):
         fact["ingredient"] = look.get("ingredient") if isinstance(look.get("ingredient"), str) else None
         conf = look.get("confidence")
         fact["confidence"] = conf if conf in ("high", "medium", "low") else "low"
+        caption = look.get("caption")
+        if isinstance(caption, str) and numbers_in(caption):     # the video says the amount itself
+            fact["caption"] = caption.strip()[:60]
+            return fact
         count = look.get("count", 1)
-        fact["estimate"] = estimate(look.get("vessel"), look.get("fill"), count if isinstance(count, int) else 1)
+        fill = look.get("fill")
+        if fill == "heaped" and any(w in (fact["ingredient"] or "").lower() for w in LIQUIDS):
+            fill = "full"                                         # a liquid can't be heaped
+        fact["estimate"] = estimate(look.get("vessel"), fill, count if isinstance(count, int) else 1)
     return fact
 
 
@@ -105,7 +121,7 @@ def numbers_in(text):
 
 
 NOT_INGREDIENTS = {"water", "gravy", "mixture", "curry", "paste", "batter"}
-SOURCE_RANK = {"said": 0, "estimated": 1, "unknown": 2, "unverified": 3}
+SOURCE_RANK = {"said": 0, "shown": 0, "estimated": 1, "unknown": 2, "unverified": 3}
 
 
 def tidy_ingredients(ings):
@@ -130,6 +146,7 @@ def check_recipe(recipe, said_text, facts):
         est = f.get("estimate") or {}
         allowed |= numbers_in(est.get("label", ""))
         allowed |= {float(est[k]) for k in ("low", "high") if isinstance(est.get(k), (int, float))}
+        allowed |= numbers_in(f.get("caption", ""))
     problems = []
     for ing in recipe.get("ingredients", []):
         extra = numbers_in(str(ing.get("amount", ""))) - allowed

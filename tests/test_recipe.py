@@ -1,7 +1,7 @@
 import sys, unittest, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
 
-from recipe import parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
+from recipe import tidy_ingredients, parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
 
 CUE = {"phrase": "थोड़ा सा", "kind": "amount", "start": 42.0, "end": 42.6, "look": [40, 44.6]}
 
@@ -50,13 +50,25 @@ class Numbers(unittest.TestCase):
             {"name": "milk", "amount": "1 cup"},
             {"name": "salt", "amount": "about 2.4–3.2 tsp"},
             {"name": "sugar", "amount": "300 g"},           # in her description, not her words
-            {"name": "dry fruits", "amount": "as she judges it"}]}
+            {"name": "dry fruits", "amount": "as the cook judges it"}]}
         out, problems = check_recipe(recipe, said, facts)
         verified = {i["name"]: i["verified"] for i in out["ingredients"]}
         self.assertEqual(verified, {"ghee": True, "mawa": True, "milk": True, "salt": True,
                                     "sugar": False, "dry fruits": True})
         self.assertEqual(out["ingredients"][4]["source"], "unverified")
         self.assertEqual(len(problems), 1)
+
+
+class Tidy(unittest.TestCase):
+    def test_duplicates_merge_and_non_ingredients_go(self):
+        ings = [{"name": "sugar", "amount": "as the cook judges it", "source": "estimated"},
+                {"name": "Tomatoes", "amount": "3", "source": "said"},
+                {"name": "gravy", "amount": "about 40-70 ml", "source": "estimated"},
+                {"name": "water", "amount": "about 40-70 ml", "source": "estimated"},
+                {"name": "Sugar", "amount": "about 0.8-1.2 tsp", "source": "estimated"},
+                {"name": "tomato", "amount": "as the cook judges it", "source": "unknown"}]
+        self.assertEqual([(i["name"], i["amount"]) for i in tidy_ingredients(ings)],
+                         [("Tomatoes", "3"), ("Sugar", "about 0.8-1.2 tsp")])
 
 
 if __name__ == "__main__":

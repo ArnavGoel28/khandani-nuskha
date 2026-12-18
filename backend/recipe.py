@@ -8,33 +8,34 @@ import json, re
 from quantity import VESSELS, FILL, estimate
 
 LOOK_PROMPT = """These {n} frames are from a home cooking video, around the moment the cook says: "{said}".
-She is measuring by feel. Look at her hands and any vessel or spoon.
+The cook is measuring by feel. Look at the cook's hands and any vessel or spoon.
 Reply with JSON only, no prose:
 {{"ingredient": "<short English name, or null>",
   "vessel": one of {vessels} or "none",
   "fill": one of {fills},
-  "count": <how many times she adds it, integer 1-10>,
+  "count": <how many times the cook adds it, integer 1-10>,
   "seen": "<one short sentence of what is visible>",
   "confidence": "high" | "medium" | "low"}}"""
 
 STATE_PROMPT = """These {n} frames are in time order from a cooking video. The cook says: "{said}".
-She is cooking until something visible changes. Reply with JSON only:
+The cook is cooking until something visible changes. Reply with JSON only:
 {{"what": "<what is being cooked, short English>",
   "from": "<how it looks in the first frame, max 6 words>",
   "to": "<how it looks in the last frame, max 6 words>",
-  "done_sign": "<the visible sign she is waiting for, max 10 words>",
+  "done_sign": "<the visible sign the cook is waiting for, max 10 words>",
   "confidence": "high" | "medium" | "low"}}"""
 
 RECIPE_PROMPT = """You are writing down a family recipe from a cooking video, for a first-time cook.
 Below is what the cook said (time in seconds: words), and FACTS measured from the video.
-Write in simple English. Keep her own Hindi words in brackets where they carry meaning.
-Use ONLY quantities that appear in her words or in FACTS. If an amount is unknown, write "as she judges it".
+Write in simple English. Keep the cook's own Hindi words in brackets where they carry meaning.
+Use ONLY quantities that appear in the cook's words or in FACTS. If an amount is unknown, write "as the cook judges it".
+List each ingredient once. Water, gravy and the mixture in the pan are not ingredients.
 Reply with JSON only:
 {{"title": "...",
   "ingredients": [{{"name": "...", "amount": "...", "source": "said" | "estimated" | "unknown", "t": <seconds or null>}}],
   "steps": [{{"text": "...", "t": <seconds where it happens>, "cue": <FACTS index or null>}}]}}
 
-WHAT SHE SAID:
+WHAT THE COOK SAID:
 {said}
 
 FACTS:
@@ -103,6 +104,24 @@ def numbers_in(text):
     return found
 
 
+NOT_INGREDIENTS = {"water", "gravy", "mixture", "curry", "paste", "batter"}
+SOURCE_RANK = {"said": 0, "estimated": 1, "unknown": 2, "unverified": 3}
+
+
+def tidy_ingredients(ings):
+    """One line per ingredient, best-sourced amount kept; drop things that are the dish, not what goes in."""
+    best = {}
+    for ing in ings:
+        key = re.sub(r"[^a-z ]", "", str(ing.get("name", "")).lower()).strip()
+        key = re.sub(r"(es|s)$", "", key)                      # "tomatoes" and "tomato" are one
+        if not key or key in NOT_INGREDIENTS:
+            continue
+        rank = lambda i: (SOURCE_RANK.get(i.get("source"), 9), not numbers_in(str(i.get("amount", ""))))
+        if key not in best or rank(ing) < rank(best[key]):
+            best[key] = ing
+    return [i for i in ings if i in best.values()]
+
+
 def check_recipe(recipe, said_text, facts):
     """Flag any ingredient amount whose numbers don't come from her words or the facts.
     Returns the recipe with 'verified' set per ingredient and a list of problems."""
@@ -116,6 +135,7 @@ def check_recipe(recipe, said_text, facts):
         extra = numbers_in(str(ing.get("amount", ""))) - allowed
         ing["verified"] = not extra
         if extra:
-            problems.append(f"{ing.get('name')}: {sorted(extra)} not found in her words or measurements")
+            problems.append(f"{ing.get('name')}: {sorted(extra)} not found in the cook's words or measurements")
             ing["source"] = "unverified"
+    recipe["ingredients"] = tidy_ingredients(recipe.get("ingredients", []))
     return recipe, problems

@@ -1,6 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
-Description: Andaaz Se - turn a cooking video into a recipe a first-timer can follow.
+Description: Khandani Nuskha - turn a cooking video into a recipe a first-timer can follow.
 
 Parameters:
   ModelId:
@@ -42,7 +42,7 @@ Resources:
       Architectures: [arm64]
       MemorySize: 512
       Timeout: 120
-      ReservedConcurrentExecutions: 5   # cost guard: a burst can't fan out
+      # No reserved concurrency: new accounts may not reserve any of their 10. That limit itself caps cost; DISABLED=1 stops it.
       Environment:
         Variables:
           BUCKET: !Ref DataBucket

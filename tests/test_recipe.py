@@ -1,7 +1,7 @@
 import sys, unittest, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
 
-from recipe import tidy_ingredients, parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
+from recipe import tidy_ingredients, caption_confirmed, is_amount_caption, parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
 
 CUE = {"phrase": "थोड़ा सा", "kind": "amount", "start": 42.0, "end": 42.6, "look": [40, 44.6]}
 
@@ -32,6 +32,18 @@ class Facts(unittest.TestCase):
         f = amount_fact(CUE, {"vessel": "ladle", "fill": "full", "count": 1, "caption": "Shahi Paneer"})
         self.assertNotIn("caption", f)
         self.assertIsNotNone(f["estimate"])
+
+    def test_timer_is_not_an_amount(self):
+        self.assertFalse(is_amount_caption("5 Minutes"))
+        self.assertFalse(is_amount_caption("Shahi Paneer"))
+        self.assertTrue(is_amount_caption("1 tsp Sugar"))
+        f = amount_fact(CUE, {"vessel": "teaspoon", "fill": "level", "count": 1, "caption": "5 Minutes"})
+        self.assertNotIn("caption", f)
+
+    def test_invented_caption_is_not_confirmed(self):
+        self.assertTrue(caption_confirmed("2 Laddle Mustard Oil", "2 Laddle Mustard Oil"))
+        self.assertFalse(caption_confirmed("1 Laddle Tomatoes", "NONE"))
+        self.assertFalse(caption_confirmed("1 Laddle Tomatoes", "3 Onions"))
 
     def test_liquid_is_never_heaped(self):
         f = amount_fact(CUE, {"vessel": "ladle", "fill": "heaped", "count": 1, "ingredient": "Ghee"})

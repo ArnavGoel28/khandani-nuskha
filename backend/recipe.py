@@ -17,7 +17,8 @@ Reply with JSON only, no prose:
   "vessel": one of {vessels} or "none",
   "fill": one of {fills},
   "count": <separate pours or scoops you actually see; usually 1>,
-  "caption": "<an amount written on screen, copied exactly (e.g. "2 Laddle Mustard Oil"), or null>",
+  "caption": "<an amount printed on screen, copied exactly (e.g. "2 Laddle Mustard Oil"); null unless you can read it>",
+  "caption_frame": <which frame (1 = first) shows that text, or null>,
   "seen": "<one short sentence of what is visible>",
   "confidence": "high" | "medium" | "low"}}"""
 
@@ -72,6 +73,20 @@ def parse_json(text):
         return None
 
 
+OCR_PROMPT = "Copy the text printed on this image, exactly as written. If there is none, reply NONE."
+TIME_WORDS = re.compile(r"\b(min|mins|minute|minutes|sec|secs|second|seconds|hour|hours|hr|hrs)\b|मिनट|सेकंड|घंटे", re.I)
+
+
+def is_amount_caption(caption):
+    """An on-screen amount: has a number, and isn't a timer like "5 Minutes"."""
+    return isinstance(caption, str) and bool(numbers_in(caption)) and not TIME_WORDS.search(caption)
+
+
+def caption_confirmed(caption, ocr_text):
+    """Keep a caption only if a plain read of its frame shows the same numbers: the model can't invent one."""
+    return bool(ocr_text) and numbers_in(caption) <= numbers_in(ocr_text)
+
+
 LIQUIDS = ("oil", "ghee", "water", "milk", "cream", "butter", "juice", "vinegar", "sauce")
 
 
@@ -85,7 +100,7 @@ def amount_fact(cue, look):
         conf = look.get("confidence")
         fact["confidence"] = conf if conf in ("high", "medium", "low") else "low"
         caption = look.get("caption")
-        if isinstance(caption, str) and numbers_in(caption):     # the video says the amount itself
+        if is_amount_caption(caption):                           # the video says the amount itself (confirmed by app.py)
             fact["caption"] = caption.strip()[:60]
             return fact
         count = look.get("count", 1)
@@ -149,6 +164,8 @@ def check_recipe(recipe, said_text, facts):
         allowed |= numbers_in(f.get("caption", ""))
     problems = []
     for ing in recipe.get("ingredients", []):
+        if ing.get("source") in ("caption", "on screen", "screen"):
+            ing["source"] = "shown"
         extra = numbers_in(str(ing.get("amount", ""))) - allowed
         ing["verified"] = not extra
         if extra:

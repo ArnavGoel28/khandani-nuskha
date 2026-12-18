@@ -17,8 +17,8 @@ from botocore.config import Config
 import guard
 from andaaz import find_cues, frame_times, words_from_transcribe
 from media import NotAVideo, video_info
-from recipe import (RECIPE_PROMPT, amount_fact, check_recipe, look_prompt, parse_json,
-                    state_fact, state_prompt)
+from recipe import (OCR_PROMPT, RECIPE_PROMPT, amount_fact, caption_confirmed, check_recipe,
+                    is_amount_caption, look_prompt, parse_json, state_fact, state_prompt)
 
 BUCKET = os.environ["BUCKET"]
 MODEL = os.environ.get("MODEL_ID", "apac.amazon.nova-lite-v1:0")
@@ -185,6 +185,11 @@ def look(jid, meta, body):
         imgs = [_jpeg(b) for b in frames.get(i, [])]
         prompt = (look_prompt if cue["kind"] == "amount" else state_prompt)(cue["said"], len(imgs))
         seen = parse_json(_converse(imgs, prompt, usage, 250)) if imgs else None
+        if cue["kind"] == "amount" and seen and is_amount_caption(seen.get("caption")):
+            k = seen.get("caption_frame")
+            frame = imgs[k - 1] if isinstance(k, int) and 1 <= k <= len(imgs) else imgs[len(imgs) // 2]
+            if not caption_confirmed(seen["caption"], _converse([frame], OCR_PROMPT, usage, 60)):
+                seen["caption"] = None                                 # not really on screen: fall back to the estimate
         if cue["kind"] == "amount":
             return amount_fact(cue, seen)
         return state_fact(cue, seen, colours.get(i))

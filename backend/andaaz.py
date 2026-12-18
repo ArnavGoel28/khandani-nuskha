@@ -21,6 +21,15 @@ LEXICON = [
     ("itna", "amount"), ("katori", "amount"),
 ]
 
+# Words Transcribe splits in two but cooks mean as one: "दाल चीनी" is cinnamon, not dal.
+COMPOUNDS = {("दाल", "चीनी"): "दालचीनी", ("दाल", "चिनी"): "दालचीनी"}
+
+# "Let's start": cues before this are the intro (talk, montage), not cooking.
+STARTS = ["शुरू करते हैं", "शुरू करते है", "शुरू करते", "शुरू करें", "शुरू करिए", "lets start", "let's start", "start करते"]
+START_WITHIN_S = 120.0  # only an early "let's start" counts
+INTRO_S = 20.0          # no "let's start" heard: skip the first 20 s of a long video
+INTRO_MIN_VIDEO_S = 180.0  # short reels start cooking at once: skip nothing
+
 STATE_WINDOW_S = 90.0  # how long after "jab tak..." we keep watching the pan
 AMOUNT_PAD_S = 2.0     # frames just before and after the words
 
@@ -44,14 +53,44 @@ def words_from_transcribe(result):
         alt = it["alternatives"][0]
         out.append({"w": alt["content"], "start": float(it["start_time"]),
                     "end": float(it["end_time"]), "conf": float(alt.get("confidence", 0) or 0)})
+    return join_compounds(out)
+
+
+def join_compounds(words):
+    out = []
+    for w in words:
+        if out and (out[-1]["w"], w["w"]) in COMPOUNDS:
+            out[-1] = {**out[-1], "w": COMPOUNDS[(out[-1]["w"], w["w"])], "end": w["end"],
+                       "conf": min(out[-1]["conf"], w["conf"])}
+        else:
+            out.append(w)
     return out
+
+
+_STARTS = [norm(p).split() for p in STARTS]
+
+
+def cooking_starts(words, duration=None):
+    """When the cooking begins: end of an early "let's start", else INTRO_S on long videos."""
+    toks = [norm(w["w"]) for w in words]
+    for i, w in enumerate(words):
+        if w["start"] > START_WITHIN_S:
+            break
+        for p in _STARTS:
+            if toks[i:i + len(p)] == p:
+                return words[i + len(p) - 1]["end"]
+    return INTRO_S if (duration or 0) >= INTRO_MIN_VIDEO_S else 0.0
 
 
 def find_cues(words, duration=None):
     """Return cues in time order. Each: phrase, kind, start, end, said (context), look=[t0, t1]."""
     toks = [norm(w["w"]) for w in words]
+    begin = cooking_starts(words, duration) if words else 0.0
     cues, i = [], 0
     while i < len(words):
+        if words[i]["start"] < begin:
+            i += 1
+            continue
         hit = None
         for ptoks, kind, phrase in _PHRASES:
             n = len(ptoks)

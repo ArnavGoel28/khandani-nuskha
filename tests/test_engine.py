@@ -1,7 +1,7 @@
 import sys, unittest, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
 
-from andaaz import find_cues, frame_times, words_from_transcribe, norm
+from andaaz import find_cues, frame_times, words_from_transcribe, norm, join_compounds
 from quantity import estimate
 
 
@@ -58,6 +58,25 @@ class Cues(unittest.TestCase):
         self.assertEqual(len(words), 2)
         c = find_cues(words)[0]
         self.assertEqual((c["start"], c["end"], c["heard"]), (1.0, 1.5, 0.6))
+
+
+class RealVideoFixes(unittest.TestCase):
+    """From the Shahi Paneer test: cinnamon read as dal, and a cue from the intro."""
+    def test_split_cinnamon_is_joined(self):
+        words = join_compounds(W("जली हुई दाल चीनी को कटोरी में"))
+        self.assertIn("दालचीनी", [w["w"] for w in words])
+        self.assertNotIn("दाल", [w["w"] for w in words])
+
+    def test_intro_before_lets_start_is_skipped(self):
+        words = W("थोड़ी सी कुकिंग नौलेज", t=12) + W("चलो फिर शुरू करते हैं", t=26) + W("थोड़ा सा तेल", t=40)
+        self.assertEqual([c["start"] for c in find_cues(words, 450)], [40.0])
+
+    def test_long_video_without_lets_start_skips_20s(self):
+        words = W("थोड़ा सा नमक", t=5) + W("थोड़ा सा तेल", t=40)
+        self.assertEqual([c["start"] for c in find_cues(words, 450)], [40.0])
+
+    def test_short_reel_keeps_early_cues(self):
+        self.assertEqual(len(find_cues(W("थोड़ा सा नमक", t=2), 45)), 1)
 
 
 class Quantity(unittest.TestCase):

@@ -1,6 +1,6 @@
 # Dev log
 
-Every request, decision and change made while building Andaaz Se for Winter Hacks 2026
+Every request, decision and change made while building Khandani Nuskha (working name: Andaaz Se) for Winter Hacks 2026
 (WeMakeDevs × AWS Builder Center, 17–20 Dec 2026). Built solo, pairing with Claude Code:
 the ideas and every decision were the builder's; Claude Code proposed and wrote the technology.
 
@@ -79,6 +79,17 @@ use the same technology as everyone but spend the most care on cost and latency.
 ## 6. Shipping
 
 - **Asked:** record all of this, commit each change separately, push to a public GitHub repo, deploy to AWS.
+
+- **First deploy failed:** new AWS accounts can run 10 Lambda functions at once and may not reserve any
+  of them; the template reserved 5 as a cost cap. Removed it: the account limit already caps spend,
+  and `DISABLED=1` switches the API off. Nothing was billed; the failed stack rolled back empty.
+
+## 7. New name
+
+- **Asked:** a nostalgic, deeply rooted Hindi/Hinglish name, changed in the app, GitHub and AWS.
+- **Decided:** **Khandani Nuskha** (ख़ानदानी नुस्ख़ा): the family recipe, handed down and never written.
+  Renamed the app, the repo (`khandani-nuskha`) and the AWS stack. "Andaaz" stays where it names the
+  idea of cooking by feel, and as a cue phrase cooks really say ("andaaz se").
 
 ### Note on the commit history
 The code was written in one working session before the first commit. The commits split that work by

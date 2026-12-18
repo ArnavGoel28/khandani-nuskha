@@ -1,2 +1,1 @@
-// Replaced at deploy with the Function URL from the stack outputs.
-window.NUSKHA_API = "http://localhost:3000";
+window.NUSKHA_API = "https://otc3yxwrkugmituehvw6om3z740ajeik.lambda-url.ap-south-1.on.aws/";

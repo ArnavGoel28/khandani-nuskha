@@ -95,7 +95,7 @@ use the same technology as everyone but spend the most care on cost and latency.
 
 - Deployed with SAM to ap-south-1 as stack `khandani-nuskha`: https://dnglaenyg4lfi.cloudfront.net
 - Smoke-tested: the site loads through CloudFront; the API issues an upload slot (1.9 s cold start)
-  with CORS limited to the site; an unknown recipe returns 404. The empty failed `andaaz-se` stack was deleted.
+  (CORS allows any origin: `AllowOrigins: ["*"]`, and the API has no auth); an unknown recipe returns 404. The empty failed `andaaz-se` stack was deleted.
 - Not yet tested: the full pipeline (Transcribe + Nova) on a real video.
 
 ### Note on the commit history

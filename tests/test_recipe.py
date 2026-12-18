@@ -132,6 +132,20 @@ class Sources(unittest.TestCase):
         self.assertEqual(len(problems), 1)
 
 
+class SaagFixes(unittest.TestCase):
+    """From the Sarson da Saag run."""
+    def test_ghee_used_twice_keeps_both_amounts(self):
+        ings = [{"name": "Ghee", "amount": "2 spoons", "source": "said"},
+                {"name": "ghee", "amount": "3 spoons", "source": "said"}]
+        self.assertEqual([i["amount"] for i in tidy_ingredients(ings)], ["2 spoons + 3 spoons"])
+
+    def test_inferred_amount_stays_estimated(self):
+        r = {"ingredients": [{"name": "Spinach", "amount": "500 g (as much as the sarson)", "source": "estimated"},
+                             {"name": "Sarson", "amount": "500 g", "source": "said"}]}
+        r, _ = check_recipe(r, "500 ग्राम सरसों", [])
+        self.assertEqual([i["source"] for i in r["ingredients"]], ["estimated", "said"])
+
+
 class Complete(unittest.TestCase):
     def test_steps_ingredients_end_up_in_the_list(self):
         r = {"ingredients": [{"name": "Mustard Oil", "amount": "2 Laddle"}, {"name": "Green chilies", "amount": "4"},
@@ -153,7 +167,7 @@ class Tidy(unittest.TestCase):
                 {"name": "Sugar", "amount": "about 0.8-1.2 tsp", "source": "estimated"},
                 {"name": "tomato", "amount": "as the cook judges it", "source": "unknown"}]
         self.assertEqual([(i["name"], i["amount"]) for i in tidy_ingredients(ings)],
-                         [("Tomatoes", "3"), ("Sugar", "about 0.8-1.2 tsp")])
+                         [("Sugar", "about 0.8-1.2 tsp"), ("Tomatoes", "3")])
 
 
 if __name__ == "__main__":

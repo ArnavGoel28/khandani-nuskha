@@ -38,7 +38,12 @@ Use ONLY quantities that appear in the cook's words or in FACTS. A fact's "capti
 on screen in the video: use it as that ingredient's amount, with source "shown".
 Each step is one action, and comes with "quote": the cook's exact words it is based on, copied from
 WHAT THE COOK SAID. Write only what that quote says; add nothing the cook did not say. If an amount is unknown, write "as the cook judges it".
-List each ingredient once. Water, gravy and the mixture in the pan are not ingredients.
+When the cook says an amount, use the cook's amount, never a FACTS estimate for the same ingredient.
+Translate spoons exactly as said: छोटी चम्मच = teaspoon; बड़ा चम्मच or टेबलस्पून = tablespoon; plain चम्मच = spoon.
+List each ingredient once. If it is used twice with different amounts, give both on that line,
+e.g. "2 spoons (to cook) + 3 spoons (for the tadka)". Water, gravy and the mixture in the pan are not ingredients.
+Keep Hindi names of Indian greens, spices and ingredients (bathua, kasuri methi, makki ka atta); never swap in
+an English lookalike. An amount the cook implies but doesn't say (e.g. "as much as the sarson") has source "estimated".
 Reply with JSON only:
 {{"title": "...",
   "ingredients": [{{"name": "...", "amount": "...", "source": "said" | "shown" | "estimated" | "unknown", "t": <seconds or null>}}],
@@ -152,17 +157,21 @@ SOURCE_RANK = {"said": 0, "shown": 0, "estimated": 1, "unknown": 2, "unverified"
 
 
 def tidy_ingredients(ings):
-    """One line per ingredient, best-sourced amount kept; drop things that are the dish, not what goes in."""
-    best = {}
+    """One line per ingredient, in first-seen order; drop things that are the dish, not what goes in.
+    Duplicates keep the best-sourced amount, or both amounts when both are real ("2 spoons + 3 spoons")."""
+    rank = lambda i: (SOURCE_RANK.get(i.get("source"), 9), not numbers_in(str(i.get("amount", ""))))
+    best = {}                                                  # dicts keep insertion order
     for ing in ings:
         key = re.sub(r"[^a-z ]", "", str(ing.get("name", "")).lower()).strip()
         key = re.sub(r"(es|s)$", "", key)                      # "tomatoes" and "tomato" are one
         if not key or key in NOT_INGREDIENTS:
             continue
-        rank = lambda i: (SOURCE_RANK.get(i.get("source"), 9), not numbers_in(str(i.get("amount", ""))))
-        if key not in best or rank(ing) < rank(best[key]):
+        old = best.get(key)
+        if old is None or rank(ing) < rank(old):
             best[key] = ing
-    return [i for i in ings if i in best.values()]
+        elif rank(ing) == rank(old) and not rank(ing)[1] and ing.get("amount") != old.get("amount"):
+            best[key] = {**old, "amount": f"{old.get('amount')} + {ing.get('amount')}"}
+    return list(best.values())
 
 
 # Ingredients a step may name. Longer names first, so "kashmiri red chili" isn't read as "chili".
@@ -252,6 +261,7 @@ def check_recipe(recipe, said_text, facts):
     problems = []
     for ing in recipe.get("ingredients", []):
         name, amount = str(ing.get("name", "")), str(ing.get("amount", ""))
+        claimed = ing.get("source")
         nums = numbers_in(amount)
         mine = [f for f in facts if _names_overlap(f.get("ingredient") or f.get("caption"), name)]
         if not nums:   # words only ("a handful", "as the cook judges it"): nothing numeric to trace
@@ -265,6 +275,8 @@ def check_recipe(recipe, said_text, facts):
         else:
             ing["source"] = "unverified"
             problems.append(f"{name}: {sorted(nums - said)} not found in the cook's words or measurements")
+        if claimed == "estimated" and ing["source"] in ("said", "shown"):
+            ing["source"] = "estimated"          # the model may say less than code can prove, never more
         ing["verified"] = ing["source"] != "unverified"
     problems += check_steps(recipe, said_text)
     recipe["ingredients"] = tidy_ingredients(recipe.get("ingredients", []))

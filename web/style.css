@@ -1,0 +1,219 @@
+/* Dadi's recipe diary: a real book on an old wooden table. Nothing scrolls; pages turn. */
+:root {
+  --paper: #f4e7c5;
+  --paper-edge: #d9c08a;
+  --rule: rgba(90, 120, 170, 0.24);
+  --margin: rgba(190, 70, 60, 0.5);
+  --gutter: 3rem;          /* where the red margin line sits: text always starts after it */
+  --lh: 2rem;              /* one ruled line */
+  --ink: #2f4687;          /* faded blue ballpoint */
+  --ink-soft: #55628c;
+  --red-ink: #a1372a;
+  --haldi: #d9a21b;
+  --cloth: #6e2a22;
+  font-family: "Kalam", "Segoe Print", cursive;
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior-x: none; }  /* trackpad swipes turn pages, not browser history */
+body { background: radial-gradient(ellipse at 50% 25%, #5a4632, #2a1f17 75%); }   /* the table, dim */
+
+.table { height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; }
+
+/* ---------- the book ---------- */
+.book {
+  --h: min(calc(100dvh - 4.5rem), 1000px);
+  position: relative; height: var(--h);
+  width: min(calc(100vw - 1.2rem), 760px, calc(var(--h) * .76));
+  perspective: 1100px; perspective-origin: 62% 45%;   /* a reader's distance: the turning sheet reads as a curve, not a sliver */
+  border-radius: 3px 10px 10px 3px;
+  box-shadow: 0 22px 50px rgba(0,0,0,.55), 6px 0 0 -1px #e9d9ae, 9px 2px 0 -2px #d8c493;   /* page block edge */
+}
+.leaf {
+  position: absolute; inset: 0; overflow: hidden;
+  transform-origin: left center; backface-visibility: hidden;
+  border-radius: 2px 8px 8px 2px;
+}
+.leaf.turned { transform: rotateY(-178deg); }
+.dragging { user-select: none; cursor: grabbing; }
+
+/* ---------- a page in motion (flip.js): a chain of strips that bends ---------- */
+.rig { position: absolute; inset: 0; transform-style: preserve-3d; pointer-events: none; }
+.rig * { transition: none !important; animation: none !important; }   /* a copy mid-turn must not repaint 28 times a frame */
+.rig.quick img { visibility: hidden; }   /* pages fluttering past in a jump: photos would only stall it, and go by unseen */
+.strip { position: absolute; top: 0; height: 100%; transform-style: preserve-3d; transform-origin: left center; }
+.face { position: absolute; inset: 0; overflow: hidden; backface-visibility: hidden; }
+.face > .leaf { position: absolute; top: 0; }
+.face.back { transform: rotateY(180deg); }
+.shade { position: absolute; inset: 0; background: #1a0f05; opacity: 0; pointer-events: none; }
+.paper-back {     /* the other side of a diary page: same ruled paper, margin line on the right, a little darker */
+  background:
+    linear-gradient(90deg, transparent calc(100% - var(--gutter) - 1.5px), var(--margin) calc(100% - var(--gutter) - 1.5px), var(--margin) calc(100% - var(--gutter)), transparent calc(100% - var(--gutter))),
+    repeating-linear-gradient(transparent 0 calc(var(--lh) - 1px), var(--rule) calc(var(--lh) - 1px) var(--lh)),
+    radial-gradient(ellipse at 50% 45%, #ecdcb4 55%, #cfb57c 125%);
+}
+.endpaper {       /* inside of the cover: plain kraft endpaper, mottled with age */
+  background:
+    radial-gradient(ellipse at 25% 20%, rgba(110,60,25,.18), transparent 45%),
+    radial-gradient(ellipse at 80% 85%, rgba(110,60,25,.14), transparent 40%),
+    repeating-linear-gradient(35deg, rgba(255,255,255,.05) 0 2px, transparent 2px 5px),
+    #c9ab78;
+}
+.under {          /* the shadow the curl throws on the page being revealed; flip.js slides it with the fold */
+  position: absolute; top: 0; left: 0; height: 100%; width: 38%; pointer-events: none; opacity: 0;
+  background: linear-gradient(90deg, rgba(40,22,5,.55), rgba(40,22,5,.2) 30%, transparent);
+}
+
+/* ribbon bookmark: back to the contents from any recipe */
+.ribbon {
+  position: absolute; z-index: 1000; top: -6px; right: .25rem; width: 1.15rem; height: 5.5rem; padding: 0;
+  border: none; cursor: pointer; color: #f6e2b8; font: inherit; font-size: .72rem;
+  background: linear-gradient(90deg, #7d1f1a, #b2362b 45%, #8a2620);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% calc(100% - 9px), 0 100%);   /* swallow-tail end */
+  box-shadow: 0 2px 4px rgba(0,0,0,.4);
+  transition: height .25s ease;
+}
+.ribbon span { writing-mode: vertical-rl; display: block; margin: .5rem auto 0; font-family: "Tiro Devanagari Hindi", serif; }
+.ribbon:hover, .ribbon:focus-visible { height: 6.3rem; }
+
+/* ---------- cover ---------- */
+.cover {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center;
+  color: #f1dcae;
+  background:
+    repeating-linear-gradient(45deg, rgba(0,0,0,.06) 0 2px, transparent 2px 4px),
+    repeating-linear-gradient(-45deg, rgba(255,255,255,.04) 0 2px, transparent 2px 4px),
+    radial-gradient(ellipse at 30% 25%, #8a3a2e, var(--cloth) 70%);
+  box-shadow: inset 14px 0 18px -8px rgba(0,0,0,.55), inset 0 0 40px rgba(0,0,0,.35);
+}
+.label-hi { font-family: "Tiro Devanagari Hindi", serif; font-size: 2.4rem; margin: 0; }
+.label-en { font-size: 1.6rem; margin: .2rem 0 0; letter-spacing: .08em; }
+.label-sub { font-size: 1rem; opacity: .85; margin: .4rem 1.5rem 2rem; }
+.label-hi, .label-en { text-shadow: 0 -1px 0 rgba(0,0,0,.5), 0 1px 0 rgba(255,230,180,.15); }  /* debossed */
+.open {
+  font: inherit; font-size: 1.15rem; font-weight: 700; color: var(--cloth); cursor: pointer;
+  background: #f1dcae; border: none; padding: .45rem 1.4rem; border-radius: 3px;
+  box-shadow: 0 2px 0 #b99c62, 0 4px 10px rgba(0,0,0,.35);
+}
+
+/* ---------- a page ---------- */
+.page {
+  padding: calc(var(--lh) * 1.5) 1.4rem calc(var(--lh) * 1.5) calc(var(--gutter) + .9rem);
+  line-height: var(--lh);
+  background:
+    radial-gradient(circle at 82% 12%, rgba(150,100,40,.16) 0 3px, transparent 4px),      /* foxing */
+    radial-gradient(circle at 14% 64%, rgba(150,100,40,.14) 0 2px, transparent 3px),
+    radial-gradient(circle at 70% 78%, rgba(150,100,40,.12) 0 4px, transparent 6px),
+    linear-gradient(90deg, transparent var(--gutter), var(--margin) var(--gutter), var(--margin) calc(var(--gutter) + 1.5px), transparent calc(var(--gutter) + 1.5px)),
+    repeating-linear-gradient(transparent 0 calc(var(--lh) - 1px), var(--rule) calc(var(--lh) - 1px) var(--lh)),
+    radial-gradient(ellipse at 50% 45%, var(--paper) 55%, var(--paper-edge) 125%);
+  background-position: 0 0, 0 0, 0 0, 0 0, 0 .45rem, 0 0;     /* nudge rules so writing sits on them */
+  box-shadow: inset 0 0 60px rgba(120,80,20,.26), inset 10px 0 14px -10px rgba(60,30,0,.35);
+}
+.page .content { height: 100%; overflow: hidden; }
+.folio { position: absolute; bottom: .4rem; left: 0; right: 0; text-align: center; margin: 0; font-size: .85rem; color: var(--ink-soft); }
+.page.first::after {           /* dog-eared corner on the first page */
+  content: ""; position: absolute; top: 0; right: 0; width: 42px; height: 42px;
+  background: linear-gradient(225deg, #3d2d20 50%, #e6d3a4 50%, #cdb47c 100%);
+}
+.page.haldi::before {       /* a long-dried haldi splash */
+  content: ""; position: absolute; top: 40%; right: -40px; width: 200px; height: 160px; opacity: .45;
+  mix-blend-mode: multiply; pointer-events: none; filter: blur(1.5px);
+  background:
+    radial-gradient(ellipse at 40% 45%, rgba(217,162,27,.55) 0 30%, transparent 55%),
+    radial-gradient(circle at 70% 30%, rgba(217,162,27,.4) 0 10%, transparent 20%);
+}
+.page.thumb::before {       /* her haldi thumbprint */
+  content: ""; position: absolute; bottom: 8%; left: .7rem; width: 50px; height: 66px; border-radius: 50%;
+  opacity: .32; transform: rotate(-18deg); pointer-events: none; mix-blend-mode: multiply;
+  background: repeating-radial-gradient(ellipse at 50% 55%, rgba(200,140,20,.8) 0 1.5px, transparent 1.5px 4px);
+}
+
+/* Everything sits on the ruled lines: line-height and gaps are whole lines. */
+.page p, .page h1, .page h2 { margin: 0; }
+.page h1 { font-size: 1.85rem; line-height: calc(var(--lh) * 1.5); margin-bottom: calc(var(--lh) * .5); }
+.page h2 { font-size: 1.3rem; color: var(--red-ink); margin-top: var(--lh); }
+.page h1, .page p { text-shadow: 0 0 .5px rgba(47,70,135,.4); }  /* ink bleed */
+.kicker { font-family: "Tiro Devanagari Hindi", serif; font-size: 1.4rem; color: var(--red-ink); }
+.lede, .by { color: var(--ink-soft); }
+.lede { margin-bottom: var(--lh) !important; }
+
+.pick input { position: absolute; opacity: 0; width: 1px; }
+.pick span {
+  display: inline-block; padding: 0 1.2rem; cursor: pointer; font-weight: 700; line-height: calc(var(--lh) - 4px);
+  border: 2px solid var(--ink); border-radius: 255px 15px 225px 15px / 15px 225px 15px 255px;
+}
+.stage { font-size: 1.15rem; color: var(--ink-soft); margin-top: var(--lh) !important; }
+.stage.bad { color: var(--red-ink); }
+
+.toc { all: unset; display: flex; width: 100%; cursor: pointer; font-size: 1.15rem; }
+.toc .dots { flex: 1; border-bottom: 2px dotted var(--ink-soft); margin: 0 .4rem .6rem; }
+.toc:hover span:first-child, .toc:focus-visible span:first-child { text-decoration: underline; }
+
+.sample-note { color: var(--red-ink) !important; font-style: italic; }
+.tag { font-size: .75rem; color: var(--red-ink); border: 1px solid currentColor; border-radius: 1rem; padding: 0 .4rem; vertical-align: middle; }
+.ing::before { content: "•"; margin-right: .5rem; }
+.amt { font-weight: 700; }
+.num { font-weight: 700; margin-right: .3rem; }
+.step { margin-bottom: var(--lh); }
+.badge { font-size: .78rem; padding: 0 .45rem; border-radius: 1rem; border: 1px solid currentColor; white-space: nowrap; line-height: 1.3; }
+.badge.heard { color: #2f6b45; }
+.badge.est { color: #8a5f08; }
+.badge.\? { color: var(--ink-soft); }
+.badge.\! { color: var(--red-ink); }
+.hear { font: inherit; font-size: .9rem; background: none; border: none; color: var(--red-ink); cursor: pointer; text-decoration: underline; padding: 0 .2rem; }
+
+/* old photo prints held in with photo corners; 3 lines tall so the rhythm holds */
+.tape { display: flex; flex-wrap: wrap; gap: var(--lh) .6rem; margin: calc(var(--lh) * .5) 0; }
+.print {
+  position: relative; margin: 0; padding: 6px 6px 16px; background: #fbf7ec; height: calc(var(--lh) * 3);
+  flex: 0 0 calc((100% - 1.2rem) / 3); max-width: 180px;     /* three to a row on any page width */
+  box-shadow: 0 2px 5px rgba(60,40,10,.3); transform: rotate(-1.6deg);
+}
+.print:nth-child(even) { transform: rotate(1.9deg); }
+.print img {
+  display: block; width: 100%; height: calc(var(--lh) * 3 - 22px); object-fit: cover;
+  filter: sepia(.95) saturate(.55) contrast(.9) brightness(1.05);   /* a faded memory */
+  transition: filter 1.6s ease;
+}
+.print:nth-child(2) img { transition-delay: .35s; }
+.print:nth-child(3) img { transition-delay: .7s; }
+.print:nth-child(n+4) img { transition-delay: 1.05s; }
+.bloom .print img { filter: none; }                                 /* ...coming back as the page opens */
+.print::before, .print::after { content: ""; position: absolute; width: 20px; height: 20px; background: #2b2018; opacity: .85; }
+.print::before { top: -4px; left: -4px; clip-path: polygon(0 0, 100% 0, 0 100%); }
+.print::after { bottom: -4px; right: -4px; clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.swatch {
+  height: var(--lh); border-radius: 4px 18px 6px 14px; position: relative;
+  filter: sepia(.9) saturate(.5); transition: filter 1.6s ease 1.2s;
+}
+.bloom .swatch { filter: none; }
+.swatch span { position: absolute; right: .6rem; top: 0; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.6); font-size: .9rem; }
+.metrics { font-size: .9rem; color: var(--ink-soft); border-top: 2px dashed var(--rule); }
+.warn { color: var(--red-ink); }
+
+/* ---------- controls on the table ---------- */
+.turn { display: flex; align-items: center; gap: 1rem; color: #f1dcae; min-height: 2.2rem; }
+.turn button, .music {
+  font: inherit; font-size: .95rem; cursor: pointer; color: #f1dcae;
+  background: rgba(40, 28, 20, .75); border: 1px solid rgba(241,220,174,.45); border-radius: 2rem; padding: .15rem .9rem;
+}
+.turn button:disabled { opacity: .3; cursor: default; }
+.turn { flex-wrap: wrap; justify-content: center; }
+.music[aria-pressed="true"] { color: #2e2219; background: #f1dcae; }
+button:focus-visible, .pick input:focus-visible + span { outline: 3px solid var(--haldi); outline-offset: 3px; }
+
+.player {
+  position: fixed; left: 1rem; bottom: 1rem; z-index: 20; width: min(380px, 80vw);
+  background: #fbf7ec; padding: 8px 8px 26px; box-shadow: 0 8px 24px rgba(0,0,0,.5); transform: rotate(-1.2deg);
+}
+.player video { display: block; width: 100%; }
+.player button { position: absolute; right: 6px; bottom: 2px; font: inherit; background: none; border: none; cursor: pointer; color: var(--ink); font-size: 1.2rem; }
+
+@media (max-width: 600px) {
+  :root { --gutter: 2.2rem; }
+  .page { padding-right: .9rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .leaf, .print img, .swatch { transition: none !important; }
+}

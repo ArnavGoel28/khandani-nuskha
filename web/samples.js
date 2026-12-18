@@ -54,7 +54,7 @@ window.SAMPLES = (() => {
           { name: "Ghee", amount: "4 tbsp (चार टेबल स्पून)", source: "said", t: 96 },
           { name: "Milk", amount: "1 cup (एक कप)", source: "said", t: 120 },
           { name: "Mawa", amount: "250 g", source: "said", t: 180 },
-          { name: "Sugar", amount: "as she judges it (अपनी पसंद के अनुसार)", source: "unknown", t: 143 },
+          { name: "Sugar", amount: "as the cook judges it (अपनी पसंद के अनुसार)", source: "unknown", t: 143 },
           { name: "Dry fruits", amount: "about 25–40 g (थोड़े से)", source: "estimated", t: 300 },
           { name: "Green cardamom", amount: "6 pods", source: "unverified", t: 310 },
         ],
@@ -71,7 +71,7 @@ window.SAMPLES = (() => {
           { kind: "state", said: "गाढ़ा होने तक", colours: halwaCols.slice(2), done_sign: "deep red-brown, ghee shining at the edges", confidence: "medium" },
           { kind: "amount", said: "थोड़े से", estimate: { low: 25, high: 40, unit: "g", label: "about 25–40 g" }, seen: "a fistful of chopped cashews and almonds", confidence: "medium" },
         ],
-        problems: ["Green cardamom: [6.0] not found in her words or measurements"],
+        problems: ["Green cardamom: [6.0] not found in the cook's words or measurements"],
         metrics: { frames_sent: 15, calls: 4, inputTokens: 21480, outputTokens: 1320, total_s: 84 },
       },
       shots: {
@@ -89,7 +89,7 @@ window.SAMPLES = (() => {
           { name: "Ginger", amount: "about 1–2 tsp, crushed (थोड़ा सा)", source: "estimated", t: 30 },
           { name: "Tea leaves", amount: "2 tsp (दो चम्मच)", source: "said", t: 52 },
           { name: "Milk", amount: "1 cup (एक कप)", source: "said", t: 95 },
-          { name: "Sugar", amount: "as she judges it (स्वाद अनुसार)", source: "unknown", t: 110 },
+          { name: "Sugar", amount: "as the cook judges it (स्वाद अनुसार)", source: "unknown", t: 110 },
         ],
         steps: [
           { text: "Boil the water and add a little crushed ginger (थोड़ा सा अदरक).", t: 30, cue: 0 },
@@ -117,7 +117,7 @@ window.SAMPLES = (() => {
           { name: "Wheat flour dough", amount: "4 balls, each about a lemon's size", source: "said", t: 20 },
           { name: "Boiled potatoes", amount: "3 (तीन)", source: "said", t: 64 },
           { name: "Salt", amount: "about 0.3–0.6 g a pinch (चुटकी भर)", source: "estimated", t: 88 },
-          { name: "Green chilli, coriander", amount: "as she judges it (अंदाज से)", source: "unknown", t: 92 },
+          { name: "Green chilli, coriander", amount: "as the cook judges it (अंदाज से)", source: "unknown", t: 92 },
           { name: "Ghee for the tawa", amount: "about 1–2 tsp per side", source: "estimated", t: 300 },
         ],
         steps: [

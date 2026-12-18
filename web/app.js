@@ -217,7 +217,7 @@ async function run(file) {
     const up = await fetch(job.upload.url, { method: "POST", body: form }).catch(() => null);
     if (!up || !up.ok) throw new Error("the upload didn't go through" + (up ? ` (${up.status})` : ""));
 
-    stage("Listening to her…");
+    stage("Listening…");
     await api("POST", `/jobs/${job.id}/transcribe`);
     let st;
     do {
@@ -300,10 +300,10 @@ function recipeBlocks({ id, recipe: r, shots = {}, sample }) {
     html(`<h1>${esc(r.title || "Her recipe")}</h1>`),
     html(sample
       ? `<p class="by sample-note">sample recipe · made-up data to show how the diary works</p>`
-      : `<p class="by">written down from her video · ${fmt(r.duration || 0)} of cooking</p>`),
+      : `<p class="by">written down from the video · ${fmt(r.duration || 0)} of cooking</p>`),
     html(`<h2>What goes in</h2>`),
     ...(r.ingredients || []).map((g) => html(`<p class="ing"><span class="name">${esc(g.name)}</span> — <span class="amt">${esc(g.amount || "")}</span> ${badge(g)} ${hearBtn(g.t, "hear her")}</p>`)),
-    html(`<h2>How she does it</h2>`),
+    html(`<h2>How it's done</h2>`),
     ...(r.steps || []).map((s, n) => {
       const f = s.cue == null ? null : facts[s.cue];
       return html(`<div class="step"><p><span class="num">${n + 1}.</span>${esc(s.text)} ${hearBtn(s.t, fmt(s.t))}</p>${f ? factHtml(f, shots[s.cue]) : ""}</div>`);
@@ -320,20 +320,20 @@ function factHtml(f, pics = []) {
   const prints = pics.map((src) => `<figure class="print"><img src="${src}" alt="frame from the video"></figure>`).join("");
   const tape = prints ? `<div class="tape">${prints}</div>` : "";
   if (f.kind === "amount") {
-    return `${tape}<p>She said <b>${esc(f.said)}</b>. ${f.estimate ? `That's <b>${esc(f.estimate.label)}</b>` : "We couldn't see how much"}
+    return `${tape}<p>The cook said <b>${esc(f.said)}</b>. ${f.estimate ? `That's <b>${esc(f.estimate.label)}</b>` : "We couldn't see how much"}
       ${f.seen ? ` — ${esc(f.seen)}` : ""} <i>(estimated from the video, ${esc(f.confidence)} confidence)</i></p>`;
   }
   if (f.kind === "state") {
     const swatch = (f.colours || []).map((c) => `rgb(${c.map(Number).join(",")})`).join(",");
     return `${tape}${(f.colours || []).length > 1 ? `<div class="swatch" style="background:linear-gradient(90deg,${swatch})"><span>stop at this colour →</span></div>` : ""}
-      <p>She said <b>${esc(f.said)}</b>${f.done_sign ? `: wait until ${esc(f.done_sign)}` : ""}.</p>`;
+      <p>The cook said <b>${esc(f.said)}</b>${f.done_sign ? `: wait until ${esc(f.done_sign)}` : ""}.</p>`;
   }
-  return `<p>She said <b>${esc(f.said)}</b>: this one is up to you.</p>`;
+  return `<p>The cook said <b>${esc(f.said)}</b>: this one is up to you.</p>`;
 }
 
 function badge(g) {
-  const map = { said: ["heard", "she said it"], estimated: ["est", "estimated from the video"],
-                unknown: ["?", "she didn't say: judge it yourself"], unverified: ["!", "couldn't verify this number"] };
+  const map = { said: ["heard", "said in the video"], estimated: ["est", "estimated from the video"],
+                unknown: ["?", "not said: judge it yourself"], unverified: ["!", "couldn't verify this number"] };
   const [cls, title] = map[g.source] || map.unknown;
   return `<span class="badge ${cls}" title="${title}">${title}</span>`;
 }

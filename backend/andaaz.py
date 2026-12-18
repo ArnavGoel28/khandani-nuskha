@@ -30,6 +30,12 @@ START_WITHIN_S = 120.0  # only an early "let's start" counts
 INTRO_S = 20.0          # no "let's start" heard: skip the first 20 s of a long video
 INTRO_MIN_VIDEO_S = 180.0  # short reels start cooking at once: skip nothing
 
+# A katori is a measure only in "एक कटोरी दही" or "कटोरी भर"; in "उस कटोरी में" it's just the bowl.
+VESSEL_WORDS = {"कटोरी", "katori"}
+# "एक कटोरी लेनी है" / "कटोरी में": the bowl itself is being taken or used
+BOWL_USE = {"लेनी", "लेना", "लें", "लो", "लीजिए", "लीजिये", "में", "मे", "पर", "को", "लेकर"}
+COUNT_WORDS = {"एक", "दो", "तीन", "चार", "आधी", "आधा", "डेढ़", "ढाई", "पूरी", "ek", "do", "aadhi", "half", "one", "two"}
+
 STATE_WINDOW_S = 90.0  # how long after "jab tak..." we keep watching the pan
 AMOUNT_PAD_S = 2.0     # frames just before and after the words
 
@@ -68,6 +74,8 @@ def join_compounds(words):
 
 
 _STARTS = [norm(p).split() for p in STARTS]
+_COUNTS = {norm(w) for w in COUNT_WORDS}
+_BOWL_USE = {norm(w) for w in BOWL_USE}
 
 
 def cooking_starts(words, duration=None):
@@ -101,6 +109,11 @@ def find_cues(words, duration=None):
             i += 1
             continue
         n, kind, phrase = hit
+        if phrase in VESSEL_WORDS:
+            before, after = toks[i - 1] if i else "", toks[i + 1] if i + 1 < len(toks) else ""
+            if after in _BOWL_USE or not (before.isdigit() or before in _COUNTS or after == norm("भर")):
+                i += 1
+                continue
         start, end = words[i]["start"], words[i + n - 1]["end"]
         if kind == "state":
             look = [start, start + STATE_WINDOW_S]

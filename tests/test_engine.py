@@ -75,6 +75,13 @@ class RealVideoFixes(unittest.TestCase):
         words = W("थोड़ा सा नमक", t=5) + W("थोड़ा सा तेल", t=40)
         self.assertEqual([c["start"] for c in find_cues(words, 450)], [40.0])
 
+    def test_katori_is_a_measure_only_with_an_amount(self):
+        said = lambda t: [c["phrase"] for c in find_cues(W(t))]
+        self.assertEqual(said("जली हुई दालचीनी को उस कटोरी में रखना"), [])
+        self.assertEqual(said("आपने बस एक कटोरी लेनी है और एक दालचीनी"), [])
+        self.assertEqual(said("एक कटोरी दही डालना"), ["कटोरी"])
+        self.assertEqual(said("कटोरी भर चावल"), ["कटोरी"])
+
     def test_short_reel_keeps_early_cues(self):
         self.assertEqual(len(find_cues(W("थोड़ा सा नमक", t=2), 45)), 1)
 

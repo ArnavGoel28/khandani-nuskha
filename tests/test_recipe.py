@@ -1,0 +1,63 @@
+import sys, unittest, pathlib
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
+
+from recipe import parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
+
+CUE = {"phrase": "थोड़ा सा", "kind": "amount", "start": 42.0, "end": 42.6, "look": [40, 44.6]}
+
+
+class Parse(unittest.TestCase):
+    def test_fenced_and_prose(self):
+        self.assertEqual(parse_json('Sure!\n```json\n{"a": 1}\n```'), {"a": 1})
+        self.assertIsNone(parse_json("no json here"))
+        self.assertIsNone(parse_json("{broken"))
+
+
+class Facts(unittest.TestCase):
+    def test_amount_quantity_from_table_not_model(self):
+        f = amount_fact(CUE, {"vessel": "tablespoon", "fill": "level", "count": 1,
+                              "ingredient": "ghee", "confidence": "high", "seen": "a spoon of ghee"})
+        self.assertEqual(f["estimate"]["label"], "about 2.4–3.2 tsp")
+        self.assertEqual(f["ingredient"], "ghee")
+
+    def test_amount_bad_model_output_is_unknown(self):
+        f = amount_fact(CUE, {"vessel": "bucket", "fill": "lots", "count": "two", "confidence": "sure"})
+        self.assertIsNone(f["estimate"])
+        self.assertEqual(f["confidence"], "low")
+        self.assertIsNone(amount_fact(CUE, None)["estimate"])
+
+    def test_state_keeps_measured_colours(self):
+        f = state_fact({**CUE, "kind": "state"}, {"to": "x" * 200, "confidence": "medium"}, [[200, 90, 30]])
+        self.assertEqual(f["colours"], [[200, 90, 30]])
+        self.assertEqual(len(f["to"]), 80)
+
+    def test_prompt_lists_allowed_values(self):
+        self.assertIn("tablespoon", look_prompt("थोड़ा सा घी", 3))
+
+
+class Numbers(unittest.TestCase):
+    def test_digits_and_words(self):
+        self.assertEqual(numbers_in("15-20 cashews, 1.5 kg"), {15.0, 20.0, 1.5})
+        self.assertEqual(numbers_in("एक कप दूध"), {1.0})
+        self.assertEqual(numbers_in("डेढ़ किलो"), {1.5})
+
+    def test_check_flags_invented_amounts(self):
+        said = "कढ़ाई में चार टेबल स्पून घी डाल दे 250 ग्राम मावा एक कप दूध"
+        facts = [{"estimate": {"low": 12, "high": 16, "label": "about 2.4–3.2 tsp"}}]
+        recipe = {"ingredients": [
+            {"name": "ghee", "amount": "4 tbsp"},
+            {"name": "mawa", "amount": "250 g"},
+            {"name": "milk", "amount": "1 cup"},
+            {"name": "salt", "amount": "about 2.4–3.2 tsp"},
+            {"name": "sugar", "amount": "300 g"},           # in her description, not her words
+            {"name": "dry fruits", "amount": "as she judges it"}]}
+        out, problems = check_recipe(recipe, said, facts)
+        verified = {i["name"]: i["verified"] for i in out["ingredients"]}
+        self.assertEqual(verified, {"ghee": True, "mawa": True, "milk": True, "salt": True,
+                                    "sugar": False, "dry fruits": True})
+        self.assertEqual(out["ingredients"][4]["source"], "unverified")
+        self.assertEqual(len(problems), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

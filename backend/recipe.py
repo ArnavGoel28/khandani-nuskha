@@ -1,0 +1,121 @@
+"""Prompts for the model, and the checks that keep it honest. No AWS calls here, so it's all testable.
+
+Rule: code decides, the model only words. Every number the model writes must be traceable to
+something she said or something the quantity table computed. If not, the claim is flagged.
+"""
+import json, re
+
+from quantity import VESSELS, FILL, estimate
+
+LOOK_PROMPT = """These {n} frames are from a home cooking video, around the moment the cook says: "{said}".
+She is measuring by feel. Look at her hands and any vessel or spoon.
+Reply with JSON only, no prose:
+{{"ingredient": "<short English name, or null>",
+  "vessel": one of {vessels} or "none",
+  "fill": one of {fills},
+  "count": <how many times she adds it, integer 1-10>,
+  "seen": "<one short sentence of what is visible>",
+  "confidence": "high" | "medium" | "low"}}"""
+
+STATE_PROMPT = """These {n} frames are in time order from a cooking video. The cook says: "{said}".
+She is cooking until something visible changes. Reply with JSON only:
+{{"what": "<what is being cooked, short English>",
+  "from": "<how it looks in the first frame, max 6 words>",
+  "to": "<how it looks in the last frame, max 6 words>",
+  "done_sign": "<the visible sign she is waiting for, max 10 words>",
+  "confidence": "high" | "medium" | "low"}}"""
+
+RECIPE_PROMPT = """You are writing down a family recipe from a cooking video, for a first-time cook.
+Below is what the cook said (time in seconds: words), and FACTS measured from the video.
+Write in simple English. Keep her own Hindi words in brackets where they carry meaning.
+Use ONLY quantities that appear in her words or in FACTS. If an amount is unknown, write "as she judges it".
+Reply with JSON only:
+{{"title": "...",
+  "ingredients": [{{"name": "...", "amount": "...", "source": "said" | "estimated" | "unknown", "t": <seconds or null>}}],
+  "steps": [{{"text": "...", "t": <seconds where it happens>, "cue": <FACTS index or null>}}]}}
+
+WHAT SHE SAID:
+{said}
+
+FACTS:
+{facts}"""
+
+HINDI_NUMBERS = {"एक": 1, "दो": 2, "तीन": 3, "चार": 4, "पांच": 5, "पाँच": 5, "छह": 6, "सात": 7,
+                 "आठ": 8, "नौ": 9, "दस": 10, "पंद्रह": 15, "बीस": 20, "आधा": 0.5, "डेढ़": 1.5,
+                 "ढाई": 2.5, "सौ": 100}
+ENGLISH_NUMBERS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "half": 0.5}
+
+
+def look_prompt(said, n):
+    return LOOK_PROMPT.format(n=n, said=said, vessels=sorted(VESSELS), fills=sorted(FILL))
+
+
+def state_prompt(said, n):
+    return STATE_PROMPT.format(n=n, said=said)
+
+
+def parse_json(text):
+    """Model text -> dict. Tolerates ```json fences and prose around one object; None if unusable."""
+    m = re.search(r"\{.*\}", text or "", re.S)
+    if not m:
+        return None
+    try:
+        return json.loads(m.group(0))
+    except json.JSONDecodeError:
+        return None
+
+
+def amount_fact(cue, look):
+    """Combine a cue and the model's look into a fact. The quantity comes from the table, not the model."""
+    fact = {"kind": "amount", "said": cue["phrase"], "t": cue["start"], "seen": None,
+            "ingredient": None, "estimate": None, "confidence": "low"}
+    if look:
+        fact["seen"] = str(look.get("seen") or "")[:160] or None
+        fact["ingredient"] = look.get("ingredient") if isinstance(look.get("ingredient"), str) else None
+        conf = look.get("confidence")
+        fact["confidence"] = conf if conf in ("high", "medium", "low") else "low"
+        count = look.get("count", 1)
+        fact["estimate"] = estimate(look.get("vessel"), look.get("fill"), count if isinstance(count, int) else 1)
+    return fact
+
+
+def state_fact(cue, look, colours):
+    """colours: [[r,g,b], ...] the browser measured across the window. The model only describes."""
+    f = {"kind": "state", "said": cue["phrase"], "t": cue["start"], "look": cue["look"],
+         "colours": colours or [], "what": None, "from": None, "to": None, "done_sign": None,
+         "confidence": "low"}
+    if look:
+        for k in ("what", "from", "to", "done_sign"):
+            if isinstance(look.get(k), str):
+                f[k] = look[k][:80]
+        if look.get("confidence") in ("high", "medium", "low"):
+            f["confidence"] = look["confidence"]
+    return f
+
+
+def numbers_in(text):
+    """All numbers in a string: digits (incl. 1.5, 15-20) and Hindi/English number words."""
+    found = {float(x) for x in re.findall(r"\d+(?:\.\d+)?", text or "")}
+    low = (text or "").lower()
+    for word, val in {**HINDI_NUMBERS, **ENGLISH_NUMBERS}.items():
+        if re.search(rf"(?<!\w){re.escape(word)}(?!\w)", low):
+            found.add(float(val))
+    return found
+
+
+def check_recipe(recipe, said_text, facts):
+    """Flag any ingredient amount whose numbers don't come from her words or the facts.
+    Returns the recipe with 'verified' set per ingredient and a list of problems."""
+    allowed = numbers_in(said_text)
+    for f in facts:
+        est = f.get("estimate") or {}
+        allowed |= numbers_in(est.get("label", ""))
+        allowed |= {float(est[k]) for k in ("low", "high") if isinstance(est.get(k), (int, float))}
+    problems = []
+    for ing in recipe.get("ingredients", []):
+        extra = numbers_in(str(ing.get("amount", ""))) - allowed
+        ing["verified"] = not extra
+        if extra:
+            problems.append(f"{ing.get('name')}: {sorted(extra)} not found in her words or measurements")
+            ing["source"] = "unverified"
+    return recipe, problems

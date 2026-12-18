@@ -153,6 +153,46 @@ def tidy_ingredients(ings):
     return [i for i in ings if i in best.values()]
 
 
+# Ingredients a step may name. Longer names first, so "kashmiri red chili" isn't read as "chili".
+PANTRY = sorted("""paneer, cream, malai, fresh cream, cinnamon, cardamom, green cardamom, black cardamom, clove,
+bay leaf, cumin, cumin seeds, mustard seeds, fennel, garam masala, turmeric, coriander powder, coriander leaves,
+coriander stems, red chili powder, kashmiri red chili, kasuri methi, fenugreek, asafoetida, hing, salt, sugar,
+jaggery, ghee, butter, oil, mustard oil, onion, tomato, garlic, ginger, green chili, milk, curd, yogurt, cashew,
+almond, raisin, khoya, mawa, besan, flour, atta, rice, lemon, potato, peas, carrot, saffron""".replace("\n", " ").split(", "),
+                key=len, reverse=True)
+
+
+def _stem(text):
+    words = []
+    for w in re.sub(r"[^a-z ]", " ", text.lower()).split():
+        if w.endswith("ies"):
+            w = w[:-3] + "i"                      # chilies -> chili
+        elif w.endswith("oes"):
+            w = w[:-2]                            # tomatoes -> tomato
+        elif w.endswith("s") and not w.endswith("ss"):
+            w = w[:-1]                            # onions -> onion
+        words.append(w)
+    return " " + " ".join(words) + " "
+
+
+def complete_ingredients(recipe):
+    """Every pantry item a step uses gets a line, so the list matches the method."""
+    have = [_stem(str(i.get("name", ""))) for i in recipe.get("ingredients", [])]
+    for step in recipe.get("steps", []):
+        text = _stem(str(step.get("text", "")))
+        for item in PANTRY:
+            key = _stem(item)
+            if key not in text:
+                continue
+            text = text.replace(key, " ")         # "mustard oil" used up, so "oil" won't match again
+            if any(key in h or h in key for h in have):
+                continue
+            recipe.setdefault("ingredients", []).append(
+                {"name": item.capitalize(), "amount": "as the cook judges it", "source": "unknown", "t": step.get("t")})
+            have.append(key)
+    return recipe
+
+
 def check_recipe(recipe, said_text, facts):
     """Flag any ingredient amount whose numbers don't come from her words or the facts.
     Returns the recipe with 'verified' set per ingredient and a list of problems."""
@@ -172,4 +212,5 @@ def check_recipe(recipe, said_text, facts):
             problems.append(f"{ing.get('name')}: {sorted(extra)} not found in the cook's words or measurements")
             ing["source"] = "unverified"
     recipe["ingredients"] = tidy_ingredients(recipe.get("ingredients", []))
+    complete_ingredients(recipe)
     return recipe, problems

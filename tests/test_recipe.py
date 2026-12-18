@@ -1,7 +1,7 @@
 import sys, unittest, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
 
-from recipe import tidy_ingredients, caption_confirmed, is_amount_caption, parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
+from recipe import complete_ingredients, tidy_ingredients, caption_confirmed, is_amount_caption, parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
 
 CUE = {"phrase": "थोड़ा सा", "kind": "amount", "start": 42.0, "end": 42.6, "look": [40, 44.6]}
 
@@ -86,6 +86,18 @@ class Numbers(unittest.TestCase):
                                     "sugar": False, "dry fruits": True})
         self.assertEqual(out["ingredients"][4]["source"], "unverified")
         self.assertEqual(len(problems), 1)
+
+
+class Complete(unittest.TestCase):
+    def test_steps_ingredients_end_up_in_the_list(self):
+        r = {"ingredients": [{"name": "Mustard Oil", "amount": "2 Laddle"}, {"name": "Green chilies", "amount": "4"},
+                             {"name": "Tomatoes", "amount": "3"}],
+             "steps": [{"t": 202, "text": "Add the tomatoes, salt, and Kashmiri red chili powder."},
+                       {"t": 349, "text": "Add paneer and fresh cream, then cook for 10 minutes. Heat the oil."},
+                       {"t": 388, "text": "Heat ghee in a bowl, add a cinnamon stick. Add slit green chilies."}]}
+        names = [i["name"] for i in complete_ingredients(r)["ingredients"]]
+        self.assertEqual(names, ["Mustard Oil", "Green chilies", "Tomatoes", "Kashmiri red chili", "Salt",
+                                 "Fresh cream", "Paneer", "Cinnamon", "Ghee"])
 
 
 class Tidy(unittest.TestCase):

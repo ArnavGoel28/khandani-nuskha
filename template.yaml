@@ -89,7 +89,7 @@ Resources:
           BUCKET: !Ref DataBucket
           MODEL_ID: !Ref ModelId
           TABLE: !Ref Usage
-          ISSUER: !Sub "https://${Users.ProviderURL}"
+          ISSUER: !GetAtt Users.ProviderURL      # already starts with https://
           CLIENT_ID: !Ref UsersClient
       Policies:
         - S3CrudPolicy:

@@ -1,17 +1,22 @@
-"""One Lambda behind a Function URL. Routes:
-  POST /jobs                     -> {id, upload: presigned POST}     (video goes browser -> S3 directly)
-  POST /jobs/{id}/transcribe     {duration} -> starts Amazon Transcribe (Hindi + English)
-  GET  /jobs/{id}                -> status; when transcribed: cues + the frame times to capture
-  POST /jobs/{id}/look           {frames: {cueIndex: [b64 jpeg]}, colours: {cueIndex: [[r,g,b]]}}
-                                 -> Nova looks only at those frames, writes the recipe, saves it
-  GET  /recipes/{id}             -> the finished recipe JSON
+"""One Lambda behind a Function URL. Everything that costs money needs a signed-in user.
+  GET  /me                       -> what you have left today                          (signed in)
+  POST /jobs                     -> {id, upload: presigned POST}                      (signed in)
+  POST /jobs/{id}/transcribe     -> checks the real length, reserves your limits,
+                                    starts Amazon Transcribe (Hindi + English)       (signed in, owner)
+  GET  /jobs/{id}                -> status; when transcribed: cues + frame times      (signed in, owner)
+  POST /jobs/{id}/look           {frames: {cueIndex: [b64 jpeg]}, colours: {...}}
+                                 -> Nova looks only at those frames; runs once per job (signed in, owner)
+  GET  /recipes/{id}             -> a finished recipe (ids are random and unguessable)
 """
-import base64, json, os, re, time, uuid
+import base64, json, os, re, time, traceback, uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import boto3
+from botocore.config import Config
 
+import guard
 from andaaz import find_cues, frame_times, words_from_transcribe
+from media import NotAVideo, video_info
 from recipe import (RECIPE_PROMPT, amount_fact, check_recipe, look_prompt, parse_json,
                     state_fact, state_prompt)
 
@@ -19,76 +24,131 @@ BUCKET = os.environ["BUCKET"]
 MODEL = os.environ.get("MODEL_ID", "apac.amazon.nova-lite-v1:0")
 MAX_FRAMES = 40                       # hard cap per recipe: cost guard
 MAX_FRAME_BYTES = 200_000
-MAX_VIDEO_BYTES = 300 * 1024 * 1024
+MAX_VIDEO_BYTES = 200 * 1024 * 1024
 
 s3 = boto3.client("s3")
 transcribe = boto3.client("transcribe")
-bedrock = boto3.client("bedrock-runtime")
+bedrock = boto3.client("bedrock-runtime", config=Config(read_timeout=60, retries={"max_attempts": 2}))
 
 ID = re.compile(r"^[0-9a-f]{32}$")
+
+
+class Forbidden(Exception):
+    pass
 
 
 def handler(event, _ctx):
     if os.environ.get("DISABLED") == "1":  # kill switch
         return _resp(503, {"error": "paused"})
-    method = event["requestContext"]["http"]["method"]
-    path = event.get("rawPath", "/").rstrip("/")
-    body = json.loads(event.get("body") or "{}") if method == "POST" else {}
-    if event.get("isBase64Encoded") and method == "POST":
-        body = json.loads(base64.b64decode(event["body"]))
-    parts = path.strip("/").split("/")
     try:
-        if method == "POST" and parts == ["jobs"]:
-            return _resp(200, new_job())
-        if len(parts) >= 2 and not ID.match(parts[1]):
+        method = event["requestContext"]["http"]["method"]
+        parts = event.get("rawPath", "/").strip("/").split("/")
+        raw = event.get("body") or "{}"
+        if event.get("isBase64Encoded"):
+            raw = base64.b64decode(raw)
+        body = json.loads(raw) if method == "POST" else {}
+        if not isinstance(body, dict):
+            raise ValueError("expected a JSON object")
+        if len(parts) >= 2 and parts[0] in ("jobs", "recipes") and not ID.match(parts[1]):
             return _resp(404, {"error": "not found"})
-        if method == "POST" and len(parts) == 3 and parts[2] == "transcribe":
-            return _resp(200, start(parts[1], body))
-        if method == "GET" and parts[0] == "jobs" and len(parts) == 2:
-            return _resp(200, status(parts[1]))
-        if method == "POST" and len(parts) == 3 and parts[2] == "look":
-            return _resp(200, look(parts[1], body))
         if method == "GET" and parts[0] == "recipes" and len(parts) == 2:
             return _resp(200, _get_json(f"recipes/{parts[1]}.json"))
-    except ValueError as e:
+
+        user, _email = guard.user_from(event.get("headers"))
+        if method == "GET" and parts == ["me"]:
+            return _resp(200, guard.usage(user))
+        if method == "POST" and parts == ["jobs"]:
+            return _resp(200, new_job(user))
+        if len(parts) >= 2 and parts[0] == "jobs":
+            meta = _owned(parts[1], user)
+            if method == "POST" and parts[2:] == ["transcribe"]:
+                return _resp(200, start(parts[1], user, meta))
+            if method == "GET" and len(parts) == 2:
+                return _resp(200, status(parts[1], meta))
+            if method == "POST" and parts[2:] == ["look"]:
+                return _resp(200, look(parts[1], meta, body))
+        return _resp(404, {"error": "not found"})
+    except guard.Unauthorized as e:
+        return _resp(401, {"error": str(e)})
+    except Forbidden:
+        return _resp(404, {"error": "not found"})          # don't reveal that someone else's job exists
+    except guard.OverLimit as e:
+        return _resp(429, {"error": str(e)})
+    except (ValueError, NotAVideo) as e:
         return _resp(400, {"error": str(e)})
     except s3.exceptions.NoSuchKey:
         return _resp(404, {"error": "not found"})
-    return _resp(404, {"error": "not found"})
+    except Exception:
+        traceback.print_exc()                                # details go to CloudWatch, not the browser
+        return _resp(500, {"error": "something went wrong on our side; please try again"})
 
 
-def new_job():
+def new_job(user):
     jid = uuid.uuid4().hex
+    _put_json(f"jobs/{jid}/meta.json", {"owner": user, "created": time.time()})
     post = s3.generate_presigned_post(
-        BUCKET, f"uploads/{jid}/video.mp4",
+        BUCKET, f"uploads/{jid}/video",
         Conditions=[["content-length-range", 1, MAX_VIDEO_BYTES], ["starts-with", "$Content-Type", "video/"]],
         ExpiresIn=900)
     return {"id": jid, "upload": post}
 
 
-def start(jid, body):
-    duration = float(body.get("duration") or 0)
-    if not 5 <= duration <= 30 * 60:
-        raise ValueError("video must be between 5 seconds and 30 minutes")
-    _put_json(f"jobs/{jid}/meta.json", {"duration": duration, "started": time.time()})
-    transcribe.start_transcription_job(
-        TranscriptionJobName=f"nuskha-{jid}",
-        Media={"MediaFileUri": f"s3://{BUCKET}/uploads/{jid}/video.mp4"},
-        OutputBucketName=BUCKET, OutputKey=f"jobs/{jid}/transcript.json",
-        IdentifyMultipleLanguages=True, LanguageOptions=["hi-IN", "en-IN"])
-    return {"id": jid, "status": "transcribing"}
+def _owned(jid, user):
+    try:
+        meta = _get_json(f"jobs/{jid}/meta.json")
+    except s3.exceptions.NoSuchKey:
+        raise Forbidden()
+    if meta.get("owner") != user:
+        raise Forbidden()
+    return meta
 
 
-def status(jid):
+def start(jid, user, meta):
+    if meta.get("started"):
+        return {"id": jid, "status": "transcribing"}        # a retry: don't start (or charge) twice
+    key = f"uploads/{jid}/video"
+    try:
+        size = s3.head_object(Bucket=BUCKET, Key=key)["ContentLength"]
+    except Exception:
+        raise ValueError("the video hasn't finished uploading")
+
+    def read(offset, length):
+        end = min(size, offset + length) - 1
+        return s3.get_object(Bucket=BUCKET, Key=key, Range=f"bytes={offset}-{end}")["Body"].read()
+
+    seconds, kind = video_info(read, size)                  # the real length, from the file itself
+    if seconds < 5:
+        raise ValueError("the video is too short to have a recipe in it")
+    guard.reserve(user, seconds)
+    try:
+        # MOV and MP4 are the same box format; Transcribe is told "mp4" for both.
+        transcribe.start_transcription_job(
+            TranscriptionJobName=f"nuskha-{jid}", MediaFormat="mp4",
+            Media={"MediaFileUri": f"s3://{BUCKET}/{key}"},
+            OutputBucketName=BUCKET, OutputKey=f"jobs/{jid}/transcript.json",
+            IdentifyMultipleLanguages=True, LanguageOptions=["hi-IN", "en-IN"])
+    except transcribe.exceptions.ConflictException:
+        guard.refund(user, seconds)                         # a double click: the first one is already running
+        return {"id": jid, "status": "transcribing"}
+    except Exception:
+        guard.refund(user, seconds)
+        raise
+    meta.update({"started": time.time(), "duration": seconds, "kind": kind})
+    _put_json(f"jobs/{jid}/meta.json", meta)
+    return {"id": jid, "status": "transcribing", "duration": seconds}
+
+
+def status(jid, meta):
     try:
         return _get_json(f"jobs/{jid}/cues.json")  # already done: serve the cached answer
     except s3.exceptions.NoSuchKey:
         pass
+    if not meta.get("started"):
+        return {"id": jid, "status": "waiting"}
     job = transcribe.get_transcription_job(TranscriptionJobName=f"nuskha-{jid}")["TranscriptionJob"]
     st = job["TranscriptionJobStatus"]
     if st != "COMPLETED":
         return {"id": jid, "status": st.lower(), "reason": job.get("FailureReason")}
-    meta = _get_json(f"jobs/{jid}/meta.json")
     words = words_from_transcribe(_get_json(f"jobs/{jid}/transcript.json"))
     cues = find_cues(words, meta["duration"])
     for c in cues:
@@ -100,12 +160,17 @@ def status(jid):
     return out
 
 
-def look(jid, body):
-    job = status(jid)
+def look(jid, meta, body):
+    try:
+        return _get_json(f"recipes/{jid}.json")              # Nova runs once per video, never again
+    except s3.exceptions.NoSuchKey:
+        pass
+    job = status(jid, meta)
     if job.get("status") != "ready":
         raise ValueError("transcript not ready")
-    frames = {int(k): v for k, v in (body.get("frames") or {}).items()}
-    colours = {int(k): v for k, v in (body.get("colours") or {}).items()}
+    n = len(job["cues"])
+    frames = {int(k): v for k, v in (body.get("frames") or {}).items() if 0 <= int(k) < n and isinstance(v, list)}
+    colours = {int(k): v for k, v in (body.get("colours") or {}).items() if 0 <= int(k) < n}
     if sum(len(v) for v in frames.values()) > MAX_FRAMES:
         raise ValueError(f"at most {MAX_FRAMES} frames")
     t0, usage = time.time(), {"inputTokens": 0, "outputTokens": 0, "calls": 0}
@@ -122,7 +187,7 @@ def look(jid, body):
         return state_fact(cue, seen, colours.get(i))
 
     with ThreadPoolExecutor(8) as pool:
-        facts = list(pool.map(one, range(len(job["cues"]))))
+        facts = list(pool.map(one, range(n)))
 
     said = "\n".join(f"{s['t']:.0f}: {s['text']}" for s in job["said"])
     draft = parse_json(_converse([], RECIPE_PROMPT.format(
@@ -148,6 +213,8 @@ def _converse(images, prompt, usage, max_tokens):
 
 
 def _jpeg(b64):
+    if not isinstance(b64, str):
+        raise ValueError("frames must be JPEGs under 200 KB")
     raw = base64.b64decode(b64.split(",")[-1])
     if len(raw) > MAX_FRAME_BYTES or raw[:3] != b"\xff\xd8\xff":
         raise ValueError("frames must be JPEGs under 200 KB")

@@ -98,6 +98,28 @@ use the same technology as everyone but spend the most care on cost and latency.
   (CORS allows any origin: `AllowOrigins: ["*"]`, and the API has no auth); an unknown recipe returns 404. The empty failed `andaaz-se` stack was deleted.
 - Not yet tested: the full pipeline (Transcribe + Nova) on a real video.
 
+## 9. Budget, sign-in and limits (19 Dec)
+
+An honest audit found the live API was open: anyone could start Transcribe and Nova jobs on our bill.
+Fixes, each its own commit:
+- **Budget**: $5 a month in AWS Budgets, emails at 50%, 80% and 100% spent, and when the forecast passes 100%.
+- **Sign-in**: Amazon Cognito (email + password). Reading the diary needs no account; making a recipe does.
+  The Lambda checks the token with Cognito and that it came from *our* pool and app client.
+  Each job belongs to the person who made it; others get 404.
+- **Real length**: the server reads the video's length from its own MP4/MOV header (a few small S3 range reads),
+  instead of trusting the browser. Transcribe bills the real length, so the limits use it too.
+- **Limits** (DynamoDB, one transaction, so nothing is half-counted):
+  10 min per video; 3 videos / 20 min per person a day; 10 videos / 45 min for everyone a day;
+  150 min a month for everyone (Transcribe at most about $3.60).
+- **Calls cut**: a recipe is written once per video (a repeat returns the saved one); a transcription
+  can't start twice; frames are 512 px and capped at 4 MB in total (Lambda's request limit is 6 MB).
+- **Locked down**: the API and upload bucket accept only our site (and localhost for development);
+  the Lambda may only use Nova Lite and its own `nuskha-*` Transcribe jobs.
+- **Errors**: unexpected failures are logged and return a plain message instead of a raw 500.
+- **Privacy**: video deleted within a day, transcript within a week, our copy of the recipe after 30 days.
+- **MOV**: Transcribe's list doesn't name MOV, but MOV and MP4 share one box format; we send both as `mp4`.
+- **Deploys** clear the CloudFront cache, so a new version shows at once.
+
 ### Note on the commit history
 The code was written in one working session before the first commit. The commits split that work by
 feature, in the order it was built; their timestamps are the real times of committing, not backdated.

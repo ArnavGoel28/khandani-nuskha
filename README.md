@@ -21,6 +21,9 @@ Function URL; the site is served from S3 through CloudFront; everything is deplo
 
 - Locally (the diary and sample recipes; no backend): `python -m http.server 5173 --directory web`
 - Deploy (needs AWS CLI and SAM CLI, signed in): `bash scripts/deploy.sh`
+- Anyone can read the diary. Making a recipe needs an account (Amazon Cognito), and is limited to
+  3 videos / 20 minutes a person a day, 10 minutes per video, so the AWS bill stays under $5 a month.
+- Privacy: your video is deleted from our servers within a day, the transcript within a week, our copy of the recipe after 30 days.
 - Tests: `python -m unittest discover -s tests`
 
 ## Credits

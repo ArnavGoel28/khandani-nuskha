@@ -5,6 +5,7 @@ something she said or something the quantity table computed. If not, the claim i
 """
 import json, re
 
+from andaaz import norm
 from quantity import VESSELS, FILL, estimate
 
 LOOK_PROMPT = """These {n} frames are from a home cooking video, around the moment the cook says: "{said}".
@@ -35,12 +36,13 @@ Below is what the cook said (time in seconds: words), and FACTS measured from th
 Write in simple English. Keep the cook's own Hindi words in brackets where they carry meaning.
 Use ONLY quantities that appear in the cook's words or in FACTS. A fact's "caption" is the amount written
 on screen in the video: use it as that ingredient's amount, with source "shown".
-Never add a step the cook does not do or say. If an amount is unknown, write "as the cook judges it".
+Each step is one action, and comes with "quote": the cook's exact words it is based on, copied from
+WHAT THE COOK SAID. Write only what that quote says; add nothing the cook did not say. If an amount is unknown, write "as the cook judges it".
 List each ingredient once. Water, gravy and the mixture in the pan are not ingredients.
 Reply with JSON only:
 {{"title": "...",
   "ingredients": [{{"name": "...", "amount": "...", "source": "said" | "shown" | "estimated" | "unknown", "t": <seconds or null>}}],
-  "steps": [{{"text": "...", "t": <seconds where it happens>, "cue": <FACTS index or null>}}]}}
+  "steps": [{{"text": "...", "quote": "<the cook's exact words>", "t": <seconds where it happens>, "cue": <FACTS index or null>}}]}}
 
 WHAT THE COOK SAID:
 {said}
@@ -87,6 +89,11 @@ def caption_confirmed(caption, ocr_text):
     return bool(ocr_text) and numbers_in(caption) <= numbers_in(ocr_text)
 
 
+# "A little": when the frames look bigger than this, trust the words and give no number.
+# (Nova Lite and Pro both mistook a small ghee spoon for a ladle in a real video.)
+LITTLE = {norm(w) for w in ("थोड़ा", "थोड़ा सा", "थोड़ी", "थोड़ी सी", "थोड़े", "थोड़े से", "चुटकी", "चुटकी भर", "thoda", "thoda sa")}
+LITTLE_MAX_ML = 30.0   # 2 tablespoons
+
 LIQUIDS = ("oil", "ghee", "water", "milk", "cream", "butter", "juice", "vinegar", "sauce")
 
 
@@ -107,7 +114,12 @@ def amount_fact(cue, look):
         fill = look.get("fill")
         if fill == "heaped" and any(w in (fact["ingredient"] or "").lower() for w in LIQUIDS):
             fill = "full"                                         # a liquid can't be heaped
-        fact["estimate"] = estimate(look.get("vessel"), fill, count if isinstance(count, int) else 1)
+        est = estimate(look.get("vessel"), fill, count if isinstance(count, int) else 1)
+        if est and norm(cue["phrase"]) in LITTLE and est["unit"] == "ml" and est["low"] > LITTLE_MAX_ML:
+            fact["note"] = f"the cook said a little; the frames looked like {est['label']}, so no number"
+            fact["confidence"] = "low"
+            est = None
+        fact["estimate"] = est
     return fact
 
 
@@ -203,6 +215,32 @@ def _fact_numbers(f):
     return nums | {float(est[k]) for k in ("low", "high") if isinstance(est.get(k), (int, float))}
 
 
+def _grams(toks, n=3):
+    return {tuple(toks[i:i + n]) for i in range(len(toks) - n + 1)}
+
+
+def quote_found(quote, said_text):
+    """The step's quote is really in the transcript: most of its words, including a 3-word run in order."""
+    q = norm(str(quote or "")).split()
+    s = norm(re.sub(r"^\s*\d+:", "", said_text or "", flags=re.M)).split()
+    if len(q) < 3:
+        return False
+    covered = sum(w in set(s) for w in q) / len(q)
+    return covered >= 0.7 and bool(_grams(q) & _grams(s))
+
+
+def check_steps(recipe, said_text):
+    """Drop any step the model can't back with the cook's own words. Returns the problems found."""
+    kept, problems = [], []
+    for step in recipe.get("steps", []):
+        if quote_found(step.get("quote"), said_text):
+            kept.append(step)
+        else:
+            problems.append(f"left out a step not backed by the cook's words: \"{str(step.get('text', ''))[:80]}\"")
+    recipe["steps"] = kept
+    return problems
+
+
 def check_recipe(recipe, said_text, facts):
     """Code, not the model, decides each ingredient's source, from where its numbers really are:
     shown   - a confirmed on-screen caption that names this ingredient
@@ -228,6 +266,7 @@ def check_recipe(recipe, said_text, facts):
             ing["source"] = "unverified"
             problems.append(f"{name}: {sorted(nums - said)} not found in the cook's words or measurements")
         ing["verified"] = ing["source"] != "unverified"
+    problems += check_steps(recipe, said_text)
     recipe["ingredients"] = tidy_ingredients(recipe.get("ingredients", []))
     complete_ingredients(recipe)
     return recipe, problems

@@ -1,7 +1,7 @@
 import sys, unittest, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "backend"))
 
-from recipe import complete_ingredients, tidy_ingredients, caption_confirmed, is_amount_caption, parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
+from recipe import check_steps, complete_ingredients, tidy_ingredients, caption_confirmed, is_amount_caption, parse_json, amount_fact, state_fact, numbers_in, check_recipe, look_prompt
 
 CUE = {"phrase": "थोड़ा सा", "kind": "amount", "start": 42.0, "end": 42.6, "look": [40, 44.6]}
 
@@ -29,7 +29,7 @@ class Facts(unittest.TestCase):
         self.assertEqual(problems, [])
 
     def test_caption_without_amount_is_ignored(self):
-        f = amount_fact(CUE, {"vessel": "ladle", "fill": "full", "count": 1, "caption": "Shahi Paneer"})
+        f = amount_fact({**CUE, "phrase": "इतना"}, {"vessel": "ladle", "fill": "full", "count": 1, "caption": "Shahi Paneer"})
         self.assertNotIn("caption", f)
         self.assertIsNotNone(f["estimate"])
 
@@ -45,8 +45,18 @@ class Facts(unittest.TestCase):
         self.assertFalse(caption_confirmed("1 Laddle Tomatoes", "NONE"))
         self.assertFalse(caption_confirmed("1 Laddle Tomatoes", "3 Onions"))
 
+    def test_a_little_beats_a_ladle_seen_in_frames(self):
+        cue = {**CUE, "phrase": "थोड़ा सा"}
+        f = amount_fact(cue, {"vessel": "ladle", "fill": "full", "count": 1, "ingredient": "ghee", "confidence": "high"})
+        self.assertIsNone(f["estimate"])
+        self.assertIn("a little", f["note"])
+        f = amount_fact(cue, {"vessel": "tablespoon", "fill": "level", "count": 1, "ingredient": "ghee"})
+        self.assertIsNotNone(f["estimate"])                     # a spoonful fits "a little"
+        f = amount_fact(cue, {"vessel": "ladle", "fill": "full", "count": 2, "caption": "2 Laddle Mustard Oil"})
+        self.assertEqual(f["caption"], "2 Laddle Mustard Oil")  # a confirmed caption still wins
+
     def test_liquid_is_never_heaped(self):
-        f = amount_fact(CUE, {"vessel": "ladle", "fill": "heaped", "count": 1, "ingredient": "Ghee"})
+        f = amount_fact({**CUE, "phrase": "इतना"}, {"vessel": "ladle", "fill": "heaped", "count": 1, "ingredient": "Ghee"})
         self.assertEqual((f["estimate"]["low"], f["estimate"]["high"]), (40.0, 70.0))
 
     def test_amount_bad_model_output_is_unknown(self):
@@ -86,6 +96,23 @@ class Numbers(unittest.TestCase):
                                     "sugar": False, "dry fruits": True})
         self.assertEqual(out["ingredients"][4]["source"], "unverified")
         self.assertEqual(len(problems), 1)
+
+
+class Steps(unittest.TestCase):
+    SAID = "388: जली हुई दाल चीनी को आप उस कटोरी में रखना और उसके ऊपर घी\n392: डाल देना थोड़ा सा और इसको ढक कर 5 मिनट तक स्मोक करना"
+
+    def test_step_without_the_cooks_words_is_dropped(self):
+        r = {"steps": [{"text": "Put the burnt cinnamon in a katori and pour a little ghee on it.",
+                        "quote": "जली हुई दाल चीनी को आप उस कटोरी में रखना और उसके ऊपर घी डाल देना थोड़ा सा"},
+                       {"text": "Drizzle the smoked ghee over the paneer.", "quote": "smoked ghee drizzle"},
+                       {"text": "Cover and smoke for 5 minutes.", "quote": None}]}
+        problems = check_steps(r, self.SAID)
+        self.assertEqual(len(r["steps"]), 1)
+        self.assertEqual(len(problems), 2)
+
+    def test_quote_spanning_two_lines_counts(self):
+        r = {"steps": [{"text": "Cover and smoke 5 min.", "quote": "और उसके ऊपर घी डाल देना थोड़ा सा और इसको ढक कर"}]}
+        self.assertEqual(check_steps(r, self.SAID), [])
 
 
 class Sources(unittest.TestCase):

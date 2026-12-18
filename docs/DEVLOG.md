@@ -91,6 +91,13 @@ use the same technology as everyone but spend the most care on cost and latency.
   Renamed the app, the repo (`khandani-nuskha`) and the AWS stack. "Andaaz" stays where it names the
   idea of cooking by feel, and as a cue phrase cooks really say ("andaaz se").
 
+## 8. Live
+
+- Deployed with SAM to ap-south-1 as stack `khandani-nuskha`: https://dnglaenyg4lfi.cloudfront.net
+- Smoke-tested: the site loads through CloudFront; the API issues an upload slot (1.9 s cold start)
+  with CORS limited to the site; an unknown recipe returns 404. The empty failed `andaaz-se` stack was deleted.
+- Not yet tested: the full pipeline (Transcribe + Nova) on a real video.
+
 ### Note on the commit history
 The code was written in one working session before the first commit. The commits split that work by
 feature, in the order it was built; their timestamps are the real times of committing, not backdated.

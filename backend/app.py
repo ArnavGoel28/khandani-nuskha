@@ -26,7 +26,10 @@ MAX_FRAMES = 40                       # hard cap per recipe: cost guard
 MAX_FRAME_BYTES = 200_000
 MAX_VIDEO_BYTES = 200 * 1024 * 1024
 
-s3 = boto3.client("s3")
+REGION = os.environ.get("AWS_REGION", "ap-south-1")
+# Regional address: the global one answers uploads outside us-east-1 with a redirect browsers won't follow.
+s3 = boto3.client("s3", region_name=REGION, endpoint_url=f"https://s3.{REGION}.amazonaws.com",
+                  config=Config(signature_version="s3v4", s3={"addressing_style": "virtual"}))
 transcribe = boto3.client("transcribe")
 bedrock = boto3.client("bedrock-runtime", config=Config(read_timeout=60, retries={"max_attempts": 2}))
 

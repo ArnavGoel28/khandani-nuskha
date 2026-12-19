@@ -8,7 +8,8 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "ap-south-1")
 os.environ.update({"ISSUER": "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ours",
                    "CLIENT_ID": "ourclient", "TABLE": "t", "BUCKET": "b"})
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "backend"))
-from app import combine_parts, part_words  # noqa: E402
+from app import part_words  # noqa: E402
+from recipe import partial_recipe  # noqa: E402
 
 
 def w(start, word="x"):
@@ -28,24 +29,18 @@ class Overlap(unittest.TestCase):
         self.assertEqual(len(part_words([w(105)], 2, 3)), 1)   # last part may run past 100 s
 
 
-class Combine(unittest.TestCase):
-    def part(self, title, ings, steps, facts):
-        return {"title": title, "ingredients": ings, "steps": steps, "facts": facts, "problems": [],
-                "metrics": {"calls": 2, "look_s": 5}}
+class Streaming(unittest.TestCase):
+    full = ('```json\n{"title": "Saag", "ingredients": [{"name": "Ghee", "amount": "2 spoons"}], '
+            '"steps": [{"text": "Heat {the} ghee", "quote": "घी \\"गरम\\" करें"}, {"text": "Add saag", "quote": "साग डालें"}]}\n```')
 
-    def test_parts_join_in_order_with_cues_moved(self):
-        saved = []
-        p0 = self.part("Saag", [{"name": "Ghee", "amount": "2 spoons", "source": "said"}],
-                       [{"text": "a", "cue": 0}], [{"t": 1}])
-        p1 = self.part("Part two", [{"name": "Ghee", "amount": "3 spoons", "source": "said"}],
-                       [{"text": "b", "cue": 0}, {"text": "c", "cue": None}], [{"t": 150}])
-        r = combine_parts("j", 200, 2, {1: p1}, saved.append)
-        self.assertEqual((r["title"], r["done"], saved), ("Part two", [1], []))   # not all in: not saved
-        r = combine_parts("j", 200, 2, {0: p0, 1: p1}, saved.append)
+    def test_only_whole_objects_while_writing(self):
+        cut = self.full.index('"Add saag"') + 4                 # Nova is in the middle of step 2
+        r = partial_recipe(self.full[:cut])
         self.assertEqual(r["title"], "Saag")
-        self.assertEqual([s["cue"] for s in r["steps"]], [0, 1, None])
-        self.assertEqual([s["part"] for s in r["steps"]], [0, 1, 1])
-        self.assertEqual(r["facts"][r["steps"][1]["cue"]]["t"], 150)
-        self.assertEqual(r["ingredients"][0]["amount"], "2 spoons + 3 spoons")
-        self.assertEqual((r["metrics"]["calls"], r["metrics"]["look_s"]), (4, 5))
-        self.assertEqual(saved, [r])
+        self.assertEqual([s["text"] for s in r["steps"]], ["Heat {the} ghee"])   # braces inside text don't count
+        self.assertEqual(r["steps"][0]["quote"], 'घी "गरम" करें')
+        self.assertEqual(len(r["ingredients"]), 1)
+
+    def test_whole_text_and_nothing_yet(self):
+        self.assertEqual(len(partial_recipe(self.full)["steps"]), 2)
+        self.assertEqual(partial_recipe('{"title": "Sa'), {})

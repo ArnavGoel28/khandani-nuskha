@@ -4,12 +4,15 @@
   POST /jobs/{id}/transcribe     -> checks the real length, reserves your limits,
                                     starts one Transcribe job per part, side by side  (signed in, owner)
   GET  /jobs/{id}/parts/{k}      -> part k's status; when transcribed: cues + frame times (signed in, owner)
-  POST /jobs/{id}/parts/{k}/look {frames: {cueIndex: [b64 jpeg]}, colours, finale (last part)}
-                                 -> Nova writes part k once; returns every part done so far, combined
-The sound comes in PART_S-second parts so each is transcribed and written while the next is still going.
+  POST /jobs/{id}/parts/{k}/look {frames: {cueIndex: [b64 jpeg]}, colours}
+                                 -> Nova measures part k's moments from its frames, once     (signed in, owner)
+  POST /jobs/{id}/write          {finale: [b64 jpeg]} -> one Nova call writes the whole recipe, streamed
+  GET  /jobs/{id}/draft          -> the recipe so far: steps appear here while /write is still going
+The sound comes in PART_S-second parts so they are transcribed side by side; the recipe is then
+written in one go, so every step knows what came before it.
   GET  /recipes/{id}             -> a finished recipe (ids are random and unguessable)
 """
-import base64, json, os, re, time, traceback, uuid
+import base64, copy, json, os, re, time, traceback, uuid
 from concurrent.futures import ThreadPoolExecutor
 
 import boto3
@@ -19,7 +22,7 @@ import guard
 from andaaz import find_cues, frame_times, words_from_transcribe
 from media import HEADER, BadAudio, wav_seconds
 from recipe import (FINALE_PROMPT, OCR_PROMPT, finale_pick, RECIPE_PROMPT, amount_fact, caption_confirmed, check_recipe,
-                    is_amount_caption, look_prompt, parse_json, state_fact, state_prompt, tidy_ingredients)
+                    is_amount_caption, look_prompt, parse_json, partial_recipe, state_fact, state_prompt)
 
 BUCKET = os.environ["BUCKET"]
 MODEL = os.environ.get("MODEL_ID", "apac.amazon.nova-lite-v1:0")
@@ -71,6 +74,10 @@ def handler(event, _ctx):
             meta = _owned(parts[1], user)
             if method == "POST" and parts[2:] == ["transcribe"]:
                 return _resp(200, start(parts[1], user, meta))
+            if method == "POST" and parts[2:] == ["write"]:
+                return _resp(200, write(parts[1], meta, body))
+            if method == "GET" and parts[2:] == ["draft"]:
+                return _resp(200, draft(parts[1]))
             if len(parts) >= 4 and parts[2] == "parts" and parts[3].isdigit() and int(parts[3]) < meta.get("parts", 0):
                 k = int(parts[3])
                 if method == "GET" and len(parts) == 4:
@@ -187,8 +194,8 @@ def status(jid, meta, k):
 
 def look(jid, meta, k, body):
     try:
-        _get_json(f"recipes/{jid}/part{k}.json")              # Nova writes each part once, never again
-        return combine(jid, meta)
+        _get_json(f"jobs/{jid}/facts{k}.json")                # each part is looked at once, never again
+        return {"part": k}
     except s3.exceptions.NoSuchKey:
         pass
     job = status(jid, meta, k)
@@ -220,58 +227,84 @@ def look(jid, meta, k, body):
     with ThreadPoolExecutor(8) as pool:
         facts = list(pool.map(one, range(n)))
 
-    said = "\n".join(f"{s['t']:.0f}: {s['text']}" for s in job["said"])
-    n_parts = meta["parts"]
-    part_note = (f"This is part {k + 1} of {n_parts} of the video: write only what happens in this part. "
-                 f"The title is the dish's own name.\n") if n_parts > 1 else ""
-    prompt = part_note + RECIPE_PROMPT.format(said=said, facts=json.dumps(facts, ensure_ascii=False))
-    draft = parse_json(_converse([], prompt, usage, 2000)) or {}
-    if not draft.get("steps") and job["said"]:         # Nova sometimes cuts its JSON short: one more try
-        draft = parse_json(_converse([], prompt, usage, 2000)) or {}
-    recipe, problems = check_recipe(draft, said, facts)
-    finale = body.get("finale") or []
-    if k == n_parts - 1 and isinstance(finale, list) and 0 < len(finale) <= MAX_FINALE:
-        imgs = [_jpeg(b) for b in finale]
-        prompt = FINALE_PROMPT.format(n=len(imgs), title=recipe.get("title") or "this dish")
-        recipe["finale"] = finale_pick(parse_json(_converse(imgs, prompt, usage, 30, labels=True)), len(imgs))
-    recipe.update({"facts": facts, "problems": problems,
-                   "metrics": {"frames_sent": sum(len(v) for v in frames.values()),
-                               "look_s": round(time.time() - t0, 1),
-                               "transcribe_s": job.get("transcribe_s"), **usage}})
-    _put_json(f"recipes/{jid}/part{k}.json", recipe)
-    return combine(jid, meta)
+    out = {"facts": facts, "frames_sent": sum(len(v) for v in frames.values()), "usage": usage}
+    _put_json(f"jobs/{jid}/facts{k}.json", out)
+    return {"part": k, "facts": len(facts)}
 
 
-def combine(jid, meta):
-    """Every part written so far, as one recipe. When all are in, it is saved for the public link."""
-    n, done = meta["parts"], {}
-    for k in range(n):
+def write(jid, meta, body):
+    """One Nova call over the whole video, streamed: each step lands in draft.json as soon as it is whole."""
+    try:
+        return _get_json(f"recipes/{jid}.json")              # written once, never again
+    except s3.exceptions.NoSuchKey:
+        pass
+    if time.time() - meta.get("writing", 0) < 170:            # a retry while the first is still writing
+        return {"id": jid, "status": "writing"}
+    meta["writing"] = time.time()
+    _put_json(f"jobs/{jid}/meta.json", meta)
+    t0, said_lines, facts = time.time(), [], []
+    usage, frames_sent = {"inputTokens": 0, "outputTokens": 0, "calls": 0}, 0
+    for k in range(meta["parts"]):
         try:
-            done[k] = _get_json(f"recipes/{jid}/part{k}.json")
+            part = _get_json(f"jobs/{jid}/facts{k}.json")
+        except s3.exceptions.NoSuchKey:
+            raise ValueError("not every part has been looked at yet")
+        facts += part["facts"]
+        frames_sent += part["frames_sent"]
+        for m in usage:
+            usage[m] += part["usage"][m]
+        said_lines += _get_json(f"jobs/{jid}/cues{k}.json")["said"]
+    said = "\n".join(f"{s['t']:.0f}: {s['text']}" for s in said_lines)
+    prompt = RECIPE_PROMPT.format(said=said, facts=json.dumps(facts, ensure_ascii=False))
+    finale = body.get("finale") or []
+
+    def pick():
+        imgs = [_jpeg(b) for b in finale]
+        return finale_pick(parse_json(_converse(imgs, FINALE_PROMPT.format(n=len(imgs), title="this dish"),
+                                                usage, 30, labels=True)), len(imgs))
+
+    with ThreadPoolExecutor(1) as pool:                     # the finished-dish photo is picked meanwhile
+        picked = pool.submit(pick) if isinstance(finale, list) and 0 < len(finale) <= MAX_FINALE else None
+        text, sizes = "", None
+        for piece in _converse_stream(prompt, usage, 4000):
+            text += piece
+            part = partial_recipe(text)
+            now = (len(part.get("ingredients", [])), len(part.get("steps", [])))
+            if part.get("title") and now != sizes:
+                sizes = now
+                draft, _ = check_recipe(copy.deepcopy(part), said, facts)
+                _put_json(f"jobs/{jid}/draft.json", {**draft, "id": jid, "facts": facts, "duration": meta["duration"],
+                                                     "writing": True})
+        draft = parse_json(text) or {}
+        if not draft.get("steps") and said_lines:            # Nova sometimes cuts its JSON short: one more try
+            draft = parse_json(_converse([], prompt, usage, 4000)) or {}
+        recipe, problems = check_recipe(draft, said, facts)
+        recipe["finale"] = picked.result() if picked else None
+    recipe.update({"id": jid, "facts": facts, "problems": problems, "duration": meta["duration"],
+                   "metrics": {"frames_sent": frames_sent, "look_s": round(time.time() - t0, 1), **usage}})
+    _put_json(f"recipes/{jid}.json", recipe)
+    return recipe
+
+
+def draft(jid):
+    for key in (f"recipes/{jid}.json", f"jobs/{jid}/draft.json"):
+        try:
+            return _get_json(key)
         except s3.exceptions.NoSuchKey:
             pass
-    return combine_parts(jid, meta["duration"], n, done, lambda r: _put_json(f"recipes/{jid}.json", r))
+    return {"id": jid, "writing": True, "steps": []}
 
 
-def combine_parts(jid, duration, n, done, save):
-    out = {"id": jid, "duration": duration, "parts": n, "done": sorted(done), "title": None,
-           "ingredients": [], "steps": [], "facts": [], "problems": [], "finale": None,
-           "metrics": {"frames_sent": 0, "calls": 0, "inputTokens": 0, "outputTokens": 0, "look_s": 0}}
-    for k in sorted(done):
-        r, base = done[k], len(out["facts"])
-        out["title"] = out["title"] or r.get("title")
-        out["ingredients"] += r.get("ingredients") or []
-        out["steps"] += [{**s, "part": k, "cue": s["cue"] + base if isinstance(s.get("cue"), int) else None} for s in r.get("steps") or []]
-        out["facts"] += r.get("facts") or []
-        out["problems"] += r.get("problems") or []
-        out["finale"] = r.get("finale", out["finale"])
-        for m, v in (r.get("metrics") or {}).items():
-            if m in out["metrics"] and isinstance(v, (int, float)):
-                out["metrics"][m] = max(out["metrics"][m], v) if m == "look_s" else out["metrics"][m] + v
-    out["ingredients"] = tidy_ingredients(out["ingredients"])   # one line each; used twice keeps both amounts
-    if len(done) == n:
-        save(out)
-    return out
+def _converse_stream(prompt, usage, max_tokens):
+    r = bedrock.converse_stream(modelId=MODEL, messages=[{"role": "user", "content": [{"text": prompt}]}],
+                                inferenceConfig={"maxTokens": max_tokens, "temperature": 0})
+    usage["calls"] += 1
+    for ev in r["stream"]:
+        if "contentBlockDelta" in ev:
+            yield ev["contentBlockDelta"]["delta"].get("text", "")
+        elif "metadata" in ev:
+            for m in ("inputTokens", "outputTokens"):
+                usage[m] += ev["metadata"]["usage"][m]
 
 
 def _converse(images, prompt, usage, max_tokens, labels=False):

@@ -249,13 +249,25 @@ button:focus-visible, .link:focus-visible, .pick input:focus-visible + span { ou
 @keyframes pen { to { width: 1.2em; } }
 @keyframes nib { from { transform: translateX(0) rotate(-8deg); } to { transform: translateX(3px) rotate(4deg); } }
 /* a part that just arrived writes itself in, left to right, like a pen across the line */
-.step.fresh > p { animation: write-in 1.2s ease-out both; }
+/* dadi-ji in the margin, telling each step in a speech bubble, like a storybook */
+.tell { display: flex; align-items: flex-start; gap: .35rem; }
+.dadi { flex: 0 0 4rem; height: calc(var(--lh) * 2); margin-top: 2px; transform-origin: 50% 100%; animation: nod 5s ease-in-out infinite; }
+.dadi .eyes { transform-box: fill-box; transform-origin: center; animation: blink 4.5s infinite; }
+.bubble { position: relative; margin: 0; padding: 0 .7rem; background: rgba(255, 252, 242, .72);
+  border: 1.5px solid var(--ink-soft); border-radius: 1.1rem 1.1rem 1.1rem .3rem; }
+.bubble::before { content: ""; position: absolute; left: -9px; top: .55rem; border: 5px solid transparent;
+  border-right: 7px solid var(--ink-soft); border-left: 0; }
+@keyframes nod { 0%, 80%, 100% { transform: rotate(0); } 86% { transform: rotate(-5deg); } 92% { transform: rotate(3deg); } }
+@keyframes blink { 0%, 93%, 100% { transform: scaleY(1); } 96% { transform: scaleY(.1); } }
+.step.fresh .bubble { animation: write-in 1.2s .25s ease-out both; }
+.step.fresh .dadi { animation: pop .45s cubic-bezier(.3, 1.6, .5, 1) both, nod 5s 1s ease-in-out infinite; }
+@keyframes pop { from { transform: scale(.2); opacity: 0; } }
 .step.fresh .print { animation: drop-in .6s .9s ease-out both; }
 @keyframes write-in { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes drop-in { from { opacity: 0; translate: 0 -10px; } }
 
 @media (prefers-reduced-motion: reduce) {
   .leaf, .print img, .swatch { transition: none !important; }
-  .writing::before, .writing::after, .step.fresh > p, .step.fresh .print { animation: none !important; }
+  .writing::before, .writing::after, .step.fresh .bubble, .step.fresh .print, .dadi, .dadi .eyes { animation: none !important; }
   .writing::after { width: auto; }
 }

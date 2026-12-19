@@ -82,6 +82,42 @@ def parse_json(text):
         return None
 
 
+def partial_recipe(text):
+    """The parts of a recipe JSON still being written that are already whole: the title, and every
+    ingredient and step object closed so far. Lets the diary show steps while Nova is still writing."""
+    out = {}
+    m = re.search(r'"title"\s*:\s*"((?:[^"\\]|\\.)*)"', text or "")
+    if m:
+        out["title"] = json.loads(f'"{m.group(1)}"')
+    for key in ("ingredients", "steps"):
+        at = (text or "").find(f'"{key}"')
+        at = text.find("[", at) if at >= 0 else -1
+        if at < 0:
+            continue
+        objs, depth, start, in_str, esc = [], 0, 0, False, False
+        for p in range(at + 1, len(text)):
+            c = text[p]
+            if in_str:
+                esc, in_str = (False, in_str) if esc else (c == "\\", c != '"')
+                continue
+            if c == '"':
+                in_str = True
+            elif c == "{":
+                start = p if depth == 0 else start
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        objs.append(json.loads(text[start:p + 1]))
+                    except json.JSONDecodeError:
+                        pass
+            elif c == "]" and depth == 0:
+                break
+        out[key] = objs
+    return out
+
+
 # Frames go in labelled "Frame 1:".. (unlabelled, Nova picked a frame of the cook eating).
 FINALE_PROMPT = """These {n} frames, labelled Frame 1 to Frame {n}, are from the end of a cooking video for "{title}".
 Pick the frame that shows the finished dish on its own: cooked, in a serving bowl, plate or the pot, filling much

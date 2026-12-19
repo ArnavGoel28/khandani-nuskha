@@ -236,6 +236,8 @@ async function run(file, replaceId = null) {
     stage("Opening the video…");
     video.src = URL.createObjectURL(file);
     await once(video, "loadedmetadata");
+    frameReader = null;
+    const frames = openFrames(file).catch((err) => { console.warn("no WebCodecs for this video", err); return null; });
     // The server checks the real length too; this just saves uploading a video it would refuse.
     const left = await api("GET", "/me");
     if (video.duration > left.max_video_minutes * 60) throw new Error(`videos can be at most ${left.max_video_minutes} minutes`);
@@ -259,6 +261,7 @@ async function run(file, replaceId = null) {
     stage("Listening…");
     await api("POST", `/jobs/${job.id}/transcribe`);
     live.add(job.id);
+    frameReader = await frames;
     const finale = await onVideo(() => finaleCandidates(video.duration));
     // A replacement takes the old recipe's place in the index; the old one goes once the new one is whole.
     const entry = { id: job.id, saved: old ? old.saved - 1 : Date.now(), video: fp, recipe: null, shots: {}, stepPics: {}, finalShot: null };
@@ -315,31 +318,23 @@ async function run(file, replaceId = null) {
 
 // Grab frames only at the moments her words point to. State cues also get a colour reading.
 async function capture(cues, budget = MAX_FRAMES) {
-  const frames = {}, colours = {}, shots = {};
-  let bytes = 0;
-  const canvas = document.createElement("canvas");
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  const frames = {}, colours = {}, shots = {}, wanted = [];
   for (const [i, cue] of cues.entries()) {
     const times = cue.frames.slice(0, Math.max(0, Math.min(cue.frames.length, budget)));
     budget -= times.length;
-    for (const t of times) {
-      if (bytes > FRAME_BYTES) break;
-      await whileVisible();
-      video.currentTime = t;
-      await once(video, "seeked");
-      // 512 px is plenty to judge a ladle or a colour, and Nova charges for images by size
-      const w = Math.min(512, video.videoWidth), h = Math.round(w * video.videoHeight / video.videoWidth);
-      canvas.width = w; canvas.height = h;
-      ctx.drawImage(video, 0, 0, w, h);
-      const jpg = canvas.toDataURL("image/jpeg", 0.65);
-      const b64 = jpg.split(",")[1];
-      if (bytes + b64.length > FRAME_BYTES) break;
-      bytes += b64.length;
-      (frames[i] ||= []).push(b64);
-      (shots[cue.start] ||= []).push(jpg);            // keyed by time: cue numbers restart in every part
-      if (cue.kind === "state") (colours[i] ||= []).push(centreColour(ctx, w, h));
-    }
+    for (const t of times) wanted.push([i, cue, t]);
   }
+  // 512 px is plenty to judge a ladle or a colour, and Nova charges for images by size
+  const got = await grab(wanted.map((w) => w[2]), 512, 0.65, true);
+  let bytes = 0;
+  wanted.forEach(([i, cue], n) => {
+    const b64 = got[n].jpg.split(",")[1];
+    if (bytes + b64.length > FRAME_BYTES) return;
+    bytes += b64.length;
+    (frames[i] ||= []).push(b64);
+    (shots[cue.start] ||= []).push(got[n].jpg);       // keyed by time: cue numbers restart in every part
+    if (cue.kind === "state") (colours[i] ||= []).push(got[n].colour);
+  });
   return { frames, colours, shots };
 }
 
@@ -385,30 +380,131 @@ async function whileVisible() {
   stage(was);
 }
 
-// One still at a time, at most `width` px wide.
-async function still(t, width, quality) {
-  await whileVisible();
-  video.currentTime = Math.max(0, Math.min(t, video.duration - 0.1));
-  await once(video, "seeked");
-  const canvas = document.createElement("canvas");
-  canvas.width = Math.min(width, video.videoWidth);
-  canvas.height = Math.round(canvas.width * video.videoHeight / video.videoWidth);
-  canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
-  return canvas.toDataURL("image/jpeg", quality);
+// Photos from the video, at most `width` px wide, with the middle's colour when asked.
+// WebCodecs decodes them straight from the file, so it works in a background tab too;
+// the <video> player is the fallback (a hidden tab stops drawing its frames, so that one waits).
+let frameReader = null;
+async function grab(times, width, quality, colour = false) {
+  times = times.map((t) => Math.max(0, Math.min(t, video.duration - 0.1)));
+  if (frameReader) {
+    try { return await frameReader(times, width, quality, colour); }
+    catch (err) { console.warn("decoding the video failed; using the player", err); frameReader = null; }
+  }
+  const out = [];
+  for (const t of times) {
+    await whileVisible();
+    video.currentTime = t;
+    await once(video, "seeked");
+    out.push(toJpeg(video, video.videoWidth, video.videoHeight, 0, width, quality, colour));
+  }
+  return out;
+}
+const still = async (t, width, quality) => (await grab([t], width, quality))[0].jpg;
+
+function toJpeg(src, sw, sh, turn, width, quality, colour) {
+  const side = turn % 180 !== 0;                     // phone videos are often stored sideways
+  const ow = side ? sh : sw, oh = side ? sw : sh;
+  const w = Math.min(width, ow), h = Math.round(w * oh / ow);
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: colour });
+  ctx.translate(w / 2, h / 2); ctx.rotate(turn * Math.PI / 180);
+  const dw = side ? h : w, dh = side ? w : h;
+  ctx.drawImage(src, -dw / 2, -dh / 2, dw, dh);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  return { jpg: c.toDataURL("image/jpeg", quality), colour: colour ? centreColour(ctx, w, h) : null };
+}
+
+// Reads the MP4 once; returns grab's decoder, or null when this browser or video can't use WebCodecs.
+async function openFrames(file) {
+  if (!("VideoDecoder" in window)) return null;
+  const { createFile, MultiBufferStream, Endianness } = await import("./vendor/mp4box/mp4box.all.js");
+  const mp4 = createFile();
+  // Samples are handed out as the file is fed in, so extraction is switched on as soon as the header is read.
+  const all = [];
+  let info;
+  mp4.onReady = (i) => {
+    info = i;
+    const v = i.videoTracks[0];
+    if (!v) return;
+    mp4.onSamples = (_id, _u, got) => { all.push(...got); };
+    mp4.setExtractionOptions(v.id, null, { nbSamples: v.nb_samples });
+    mp4.start();
+  };
+  const buf = await file.arrayBuffer();
+  buf.fileStart = 0;
+  mp4.appendBuffer(buf);
+  mp4.flush();
+  const track = info?.videoTracks[0];
+  if (!track) return null;
+  const entry = mp4.getTrackById(track.id).mdia.minf.stbl.stsd.entries[0];
+  const box = entry.avcC || entry.hvcC || entry.vpcC || entry.av1C;
+  let description;
+  if (box) {
+    const s = new MultiBufferStream();
+    s.endianness = Endianness.BIG_ENDIAN;
+    box.write(s);
+    description = new Uint8Array(s.buffer, 8);       // without the box's own 8-byte header
+  }
+  const config = { codec: track.codec, codedWidth: track.video.width, codedHeight: track.video.height, description };
+  if (!(await VideoDecoder.isConfigSupported(config)).supported) return null;
+  if (all.length < track.nb_samples) throw new Error(`read ${all.length} of ${track.nb_samples} frames`);
+  const samples = all;
+  const m = track.matrix || [];
+  const turn = ((Math.round(Math.atan2(m[1] || 0, m[0] || 1) * 180 / Math.PI / 90) * 90) + 360) % 360;
+  const index = new Map(samples.map((s, i) => [s, i]));
+  const byTime = [...samples].sort((a, b) => a.cts - b.cts);
+  const us = (s) => Math.round(s.cts * 1e6 / s.timescale);
+
+  return async (times, width, quality, colour) => {
+    // For each time: the frame on screen then, and the key frame its decoding has to start from.
+    const plan = times.map((t) => {
+      let target = byTime[0];
+      for (const s of byTime) { if (s.cts / s.timescale <= t) target = s; else break; }
+      let k = index.get(target);
+      while (k > 0 && !samples[k].is_sync) k--;
+      return { target, k };
+    });
+    const groups = new Map();                        // times sharing a key frame are decoded together
+    plan.forEach((p, n) => { if (!groups.has(p.k)) groups.set(p.k, []); groups.get(p.k).push(n); });
+    const out = [];
+    for (const [k, ns] of groups) {
+      const want = new Set(ns.map((n) => us(plan[n].target))), got = new Map();
+      let failed = null;
+      const dec = new VideoDecoder({
+        output: (f) => { if (want.has(f.timestamp) && !got.has(f.timestamp)) got.set(f.timestamp, f); else f.close(); },
+        error: (e) => { failed = e; },
+      });
+      dec.configure(config);
+      const end = Math.max(...ns.map((n) => index.get(plan[n].target)));
+      for (let i = k; i <= end; i++)
+        dec.decode(new EncodedVideoChunk({ type: samples[i].is_sync ? "key" : "delta", timestamp: us(samples[i]), data: samples[i].data }));
+      await dec.flush().catch((e) => { failed ||= e; });
+      if (dec.state !== "closed") dec.close();
+      try {
+        if (failed) throw failed;
+        for (const n of ns) {
+          const f = got.get(us(plan[n].target));
+          if (!f) throw new Error("a frame didn't come out of the decoder");
+          out[n] = toJpeg(f, f.displayWidth, f.displayHeight, turn, width, quality, colour);
+        }
+      } finally { got.forEach((f) => f.close()); }
+    }
+    return out;
+  };
 }
 
 // Candidates for the finished dish: spread over the last 30% of the video. Nova picks one.
-async function finaleCandidates(duration) {
-  const out = [];
-  for (let k = 0; k < FINALE_FRAMES; k++) out.push(await still(duration * (0.7 + 0.29 * k / (FINALE_FRAMES - 1)), 384, 0.6));
-  return out;
-}
+const finaleCandidates = async (duration) =>
+  (await grab([...Array(FINALE_FRAMES).keys()].map((k) => duration * (0.7 + 0.29 * k / (FINALE_FRAMES - 1))), 384, 0.6)).map((x) => x.jpg);
 
 // A photo for every step, taken in the browser from the video itself: no upload, no model, no cost.
 // Only steps that don't have one yet: a recipe gets new steps as each part is written.
 async function stepPhotos(entry) {
   const r = entry.recipe;
-  for (const s of r.steps || []) if (s.t != null && !entry.stepPics[s.t]) entry.stepPics[s.t] = await still(s.t + 2, 480, 0.7);
+  const todo = (r.steps || []).filter((s) => s.t != null && !entry.stepPics[s.t]);
+  const pics = await grab(todo.map((s) => s.t + 2), 480, 0.7);
+  todo.forEach((s, n) => { entry.stepPics[s.t] = pics[n].jpg; });
   if (r.finale != null && !entry.finalShot) {
     const t = video.duration * (0.7 + 0.29 * r.finale / (FINALE_FRAMES - 1));
     entry.finalShot = await still(t, 960, 0.8);    // the picked frame again, big enough for the closing page

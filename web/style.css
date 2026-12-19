@@ -253,8 +253,9 @@ button:focus-visible, .link:focus-visible, .pick input:focus-visible + span { ou
 .tell { display: flex; align-items: flex-start; gap: .5rem; }
 .alt .tell, .tell.alt { flex-direction: row-reverse; }
 .alt .dadi:not(.keep), .tell.alt .dadi:not(.keep) { scale: -1 1; }   /* she faces her words */
-.step.alt .print.side { float: left; margin: 0 .8rem .4rem 0; }
-.dadi { flex: 0 0 4.6rem; width: 4.6rem; height: auto; transform-origin: 50% 100%; animation: nod 5s ease-in-out infinite; }
+.step .print.side { margin-top: 0; margin-bottom: 0; }
+.step.alt .print.side { float: left; margin: 0 .8rem 0 0; }
+.dadi { flex: none; height: calc(var(--lh) * 3); width: auto;   /* 3 ruled lines, like the text and photo: 4 steps a page */ transform-origin: 50% 100%; animation: nod 5s ease-in-out infinite; }
 .bubble { margin: 0; flex: 1; }   /* the words sit on the page itself */
 @keyframes nod { 0%, 80%, 100% { transform: rotate(0); } 86% { transform: rotate(-5deg); } 92% { transform: rotate(3deg); } }
 .step.fresh .bubble { animation: write-in 1.2s .25s ease-out both; }
@@ -269,3 +270,5 @@ button:focus-visible, .link:focus-visible, .pick input:focus-visible + span { ou
   .writing::before, .writing::after, .step.fresh .bubble, .step.fresh .print, .dadi { animation: none !important; }
   .writing::after { width: auto; }
 }
+
+.content > :last-child { margin-bottom: 0; }   /* the gap after a page's last block only wastes room */

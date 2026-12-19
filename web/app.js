@@ -209,12 +209,14 @@ async function run(file) {
     if (!left.videos_left || video.duration > left.minutes_left * 60 + 59)
       throw new Error("you've reached today's limit. Try again tomorrow.");
 
-    stage("Uploading straight to S3…");
+    stage("Taking out the sound…");
+    const sound = await soundOf(file);
+    stage("Sending only the sound…");
     const job = await api("POST", "/jobs");
     const form = new FormData();
     Object.entries(job.upload.fields).forEach(([k, v]) => form.append(k, v));
-    form.append("Content-Type", file.type || "video/mp4");
-    form.append("file", file);
+    form.append("Content-Type", "audio/wav");
+    form.append("file", sound);
     const up = await fetch(job.upload.url, { method: "POST", body: form }).catch(() => null);
     if (!up || !up.ok) throw new Error("the upload didn't go through" + (up ? ` (${up.status})` : ""));
 
@@ -275,6 +277,26 @@ async function capture(cues) {
     }
   }
   return { frames, colours, shots };
+}
+
+// The video never leaves this device: Transcribe only needs the sound, as 16 kHz mono WAV
+// (about 1.9 MB a minute, a tenth of a 720p video). The server checks this exact format.
+async function soundOf(file) {
+  let decoded;
+  try { decoded = await new AudioContext().decodeAudioData(await file.arrayBuffer()); }
+  catch { throw new Error("couldn't read the sound in this video"); }
+  const off = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+  const src = off.createBufferSource();
+  src.buffer = decoded; src.connect(off.destination); src.start();
+  const pcm = (await off.startRendering()).getChannelData(0);
+  const v = new DataView(new ArrayBuffer(44 + pcm.length * 2));
+  const tag = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
+  tag(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); tag(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);      // PCM, mono
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  tag(36, "data"); v.setUint32(40, pcm.length * 2, true);
+  pcm.forEach((x, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 0x7fff, true));
+  return new Blob([v], { type: "audio/wav" });
 }
 
 // One still at a time, at most `width` px wide.

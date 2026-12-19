@@ -16,7 +16,7 @@ from botocore.config import Config
 
 import guard
 from andaaz import find_cues, frame_times, words_from_transcribe
-from media import NotAVideo, video_info
+from media import HEADER, BadAudio, wav_seconds
 from recipe import (FINALE_PROMPT, OCR_PROMPT, finale_pick, RECIPE_PROMPT, amount_fact, caption_confirmed, check_recipe,
                     is_amount_caption, look_prompt, parse_json, state_fact, state_prompt)
 
@@ -25,7 +25,7 @@ MODEL = os.environ.get("MODEL_ID", "apac.amazon.nova-lite-v1:0")
 MAX_FRAMES = 40                       # hard cap per recipe: cost guard
 MAX_FINALE = 8                        # candidate frames for "your dish should look like this"
 MAX_FRAME_BYTES = 200_000
-MAX_VIDEO_BYTES = 200 * 1024 * 1024
+MAX_AUDIO_BYTES = 20 * 1024 * 1024    # 10 minutes of 16 kHz mono WAV is 19.2 MB
 
 REGION = os.environ.get("AWS_REGION", "ap-south-1")
 # Regional address: the global one answers uploads outside us-east-1 with a redirect browsers won't follow.
@@ -78,7 +78,7 @@ def handler(event, _ctx):
         return _resp(404, {"error": "not found"})          # don't reveal that someone else's job exists
     except guard.OverLimit as e:
         return _resp(429, {"error": str(e)})
-    except (ValueError, NotAVideo) as e:
+    except (ValueError, BadAudio) as e:
         return _resp(400, {"error": str(e)})
     except s3.exceptions.NoSuchKey:
         return _resp(404, {"error": "not found"})
@@ -91,8 +91,8 @@ def new_job(user):
     jid = uuid.uuid4().hex
     _put_json(f"jobs/{jid}/meta.json", {"owner": user, "created": time.time()})
     post = s3.generate_presigned_post(
-        BUCKET, f"uploads/{jid}/video",
-        Conditions=[["content-length-range", 1, MAX_VIDEO_BYTES], ["starts-with", "$Content-Type", "video/"]],
+        BUCKET, f"uploads/{jid}/audio.wav",
+        Conditions=[["content-length-range", 1, MAX_AUDIO_BYTES], ["eq", "$Content-Type", "audio/wav"]],
         ExpiresIn=900)
     return {"id": jid, "upload": post}
 
@@ -110,24 +110,19 @@ def _owned(jid, user):
 def start(jid, user, meta):
     if meta.get("started"):
         return {"id": jid, "status": "transcribing"}        # a retry: don't start (or charge) twice
-    key = f"uploads/{jid}/video"
+    key = f"uploads/{jid}/audio.wav"
     try:
         size = s3.head_object(Bucket=BUCKET, Key=key)["ContentLength"]
     except Exception:
-        raise ValueError("the video hasn't finished uploading")
-
-    def read(offset, length):
-        end = min(size, offset + length) - 1
-        return s3.get_object(Bucket=BUCKET, Key=key, Range=f"bytes={offset}-{end}")["Body"].read()
-
-    seconds, kind = video_info(read, size)                  # the real length, from the file itself
+        raise ValueError("the sound hasn't finished uploading")
+    head = s3.get_object(Bucket=BUCKET, Key=key, Range=f"bytes=0-{HEADER - 1}")["Body"].read()
+    seconds = wav_seconds(head, size)                       # the real length, from the file itself
     if seconds < 5:
         raise ValueError("the video is too short to have a recipe in it")
     guard.reserve(user, seconds)
     try:
-        # MOV and MP4 are the same box format; Transcribe is told "mp4" for both.
         transcribe.start_transcription_job(
-            TranscriptionJobName=f"nuskha-{jid}", MediaFormat="mp4",
+            TranscriptionJobName=f"nuskha-{jid}", MediaFormat="wav", MediaSampleRateHertz=16000,
             Media={"MediaFileUri": f"s3://{BUCKET}/{key}"},
             OutputBucketName=BUCKET, OutputKey=f"jobs/{jid}/transcript.json",
             IdentifyMultipleLanguages=True, LanguageOptions=["hi-IN", "en-IN"])
@@ -137,7 +132,7 @@ def start(jid, user, meta):
     except Exception:
         guard.refund(user, seconds)
         raise
-    meta.update({"started": time.time(), "duration": seconds, "kind": kind})
+    meta.update({"started": time.time(), "duration": seconds})
     _put_json(f"jobs/{jid}/meta.json", meta)
     return {"id": jid, "status": "transcribing", "duration": seconds}
 

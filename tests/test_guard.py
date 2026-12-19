@@ -9,44 +9,24 @@ os.environ.update({"ISSUER": "https://cognito-idp.ap-south-1.amazonaws.com/ap-so
                    "CLIENT_ID": "ourclient", "TABLE": "t"})
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "backend"))
 import guard  # noqa: E402
-from media import NotAVideo, video_info  # noqa: E402
+from media import BadAudio, wav_seconds  # noqa: E402
 
 
-def box(kind, body):
-    return struct.pack(">I4s", 8 + len(body), kind) + body
+def wav(seconds, rate=16000, channels=1, bits=16):
+    data = rate * channels * bits // 8 * seconds
+    return (b"RIFF" + struct.pack("<I", 36 + data) + b"WAVEfmt " +
+            struct.pack("<IHHIIHH", 16, 1, channels, rate, rate * channels * bits // 8, channels * bits // 8, bits) +
+            b"data" + struct.pack("<I", data)), 44 + data
 
 
-def mvhd(timescale, duration, version=0):
-    if version:
-        return box(b"mvhd", bytes([1, 0, 0, 0]) + b"\0" * 16 + struct.pack(">IQ", timescale, duration) + b"\0" * 80)
-    return box(b"mvhd", bytes(4) + b"\0" * 8 + struct.pack(">II", timescale, duration) + b"\0" * 80)
+class AudioLength(unittest.TestCase):
+    def test_length_comes_from_the_size(self):
+        self.assertEqual(wav_seconds(*wav(407)), 407.0)
 
-
-def reader(data):
-    return (lambda off, n: data[off:off + n]), len(data)
-
-
-class VideoLength(unittest.TestCase):
-    def test_mp4_with_moov_after_media(self):            # how phones usually write files
-        data = box(b"ftyp", b"isom" + b"\0" * 12) + box(b"mdat", b"x" * 5000) + box(b"moov", mvhd(1000, 407_000))
-        self.assertEqual(video_info(*reader(data)), (407.0, "mp4"))
-
-    def test_mov_from_an_iphone(self):
-        data = box(b"ftyp", b"qt  " + b"\0" * 8) + box(b"wide", b"") + box(b"moov", mvhd(600, 600 * 95)) + box(b"mdat", b"y" * 100)
-        self.assertEqual(video_info(*reader(data)), (95.0, "mov"))
-
-    def test_64bit_header_and_version_1(self):
-        big_mdat = struct.pack(">I4sQ", 1, b"mdat", 16 + 300) + b"z" * 300
-        data = box(b"ftyp", b"mp42" + b"\0" * 4) + big_mdat + box(b"moov", mvhd(90000, 90000 * 610, version=1))
-        self.assertEqual(video_info(*reader(data))[0], 610.0)
-
-    def test_not_a_video(self):
-        with self.assertRaises(NotAVideo):
-            video_info(*reader(b"RIFF" + b"\0" * 100))     # e.g. a WAV renamed to .mp4
-
-    def test_no_length_inside(self):
-        with self.assertRaises(NotAVideo):
-            video_info(*reader(box(b"ftyp", b"isom") + box(b"mdat", b"x" * 10)))
+    def test_other_formats_refused(self):
+        for bad in (wav(60, rate=44100), wav(60, channels=2), wav(60, bits=8), (b"\0" * 44, 1000), (b"RIFF", 1000)):
+            with self.assertRaises(BadAudio):
+                wav_seconds(*bad)
 
 
 def token(claims):

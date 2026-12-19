@@ -109,7 +109,7 @@ Resources:
         AuthType: NONE                 # the function checks the Cognito sign-in itself
         Cors:
           AllowOrigins: [!Sub "https://${Web.DomainName}", !Ref LocalOrigin]
-          AllowMethods: [GET, POST]
+          AllowMethods: [GET, POST, DELETE]
           AllowHeaders: [content-type, authorization]
 
   # The web app: static files on S3, served from CloudFront's edge.

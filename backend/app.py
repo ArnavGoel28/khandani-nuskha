@@ -8,6 +8,7 @@
                                  -> Nova measures part k's moments from its frames, once     (signed in, owner)
   POST /jobs/{id}/write          {finale: [b64 jpeg]} -> one Nova call writes the whole recipe, streamed
   GET  /jobs/{id}/draft          -> the recipe so far: steps appear here while /write is still going
+  DELETE /jobs/{id}              -> removes the sound, transcripts and recipe now        (signed in, owner)
 The sound comes in PART_S-second parts so they are transcribed side by side; the recipe is then
 written in one go, so every step knows what came before it.
   GET  /recipes/{id}             -> a finished recipe (ids are random and unguessable)
@@ -72,6 +73,8 @@ def handler(event, _ctx):
             return _resp(200, new_job(user, body))
         if len(parts) >= 2 and parts[0] == "jobs":
             meta = _owned(parts[1], user)
+            if method == "DELETE" and len(parts) == 2:
+                return _resp(200, forget(parts[1]))
             if method == "POST" and parts[2:] == ["transcribe"]:
                 return _resp(200, start(parts[1], user, meta))
             if method == "POST" and parts[2:] == ["write"]:
@@ -284,6 +287,16 @@ def write(jid, meta, body):
                    "metrics": {"frames_sent": frames_sent, "look_s": round(time.time() - t0, 1), **usage}})
     _put_json(f"recipes/{jid}.json", recipe)
     return recipe
+
+
+def forget(jid):
+    """The owner removed this recipe from their diary: its sound, transcripts and recipe go now, not in a week."""
+    keys = [o["Key"] for prefix in (f"uploads/{jid}/", f"jobs/{jid}/", f"recipes/{jid}")
+            for page in s3.get_paginator("list_objects_v2").paginate(Bucket=BUCKET, Prefix=prefix)
+            for o in page.get("Contents", [])]
+    for i in range(0, len(keys), 1000):
+        s3.delete_objects(Bucket=BUCKET, Delete={"Objects": [{"Key": k} for k in keys[i:i + 1000]], "Quiet": True})
+    return {"id": jid, "deleted": len(keys)}
 
 
 def draft(jid):

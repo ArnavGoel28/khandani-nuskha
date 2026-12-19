@@ -8,6 +8,7 @@ os.environ.setdefault("AWS_DEFAULT_REGION", "ap-south-1")
 os.environ.update({"ISSUER": "https://cognito-idp.ap-south-1.amazonaws.com/ap-south-1_ours",
                    "CLIENT_ID": "ourclient", "TABLE": "t", "BUCKET": "b"})
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "backend"))
+import app  # noqa: E402
 from app import part_words  # noqa: E402
 from recipe import partial_recipe  # noqa: E402
 
@@ -44,3 +45,16 @@ class Streaming(unittest.TestCase):
     def test_whole_text_and_nothing_yet(self):
         self.assertEqual(len(partial_recipe(self.full)["steps"]), 2)
         self.assertEqual(partial_recipe('{"title": "Sa'), {})
+
+
+class Forget(unittest.TestCase):
+    def test_removes_everything_of_that_recipe(self):
+        listed = {"uploads/j1/": ["uploads/j1/part0.wav"], "jobs/j1/": ["jobs/j1/meta.json", "jobs/j1/cues0.json"],
+                  "recipes/j1": ["recipes/j1.json"]}
+        fake = mock.MagicMock()
+        fake.get_paginator.return_value.paginate.side_effect = \
+            lambda Bucket, Prefix: [{"Contents": [{"Key": k} for k in listed[Prefix]]}]
+        with mock.patch.object(app, "s3", fake):
+            self.assertEqual(app.forget("j1")["deleted"], 4)
+        gone = [o["Key"] for o in fake.delete_objects.call_args.kwargs["Delete"]["Objects"]]
+        self.assertEqual(sorted(gone), sorted(sum(listed.values(), [])))

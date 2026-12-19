@@ -33,6 +33,19 @@ async function store(mode, fn) {
 }
 const saveEntry = (e) => store("readwrite", (s) => s.put(e));
 const loadEntries = async () => (await store("readonly", (s) => s.getAll())).sort((a, b) => a.saved - b.saved);
+// Out of this diary, and off the server too (it would go there by itself within a month anyway).
+async function removeEntry(id) {
+  await store("readwrite", (s) => s.delete(id));
+  live.delete(id);
+  if (Auth.signedIn) api("DELETE", `/jobs/${id}`).catch(() => {});   // a week on, the server no longer knows it was yours
+  entries = [...SAMPLES, ...await loadEntries()];
+  layout();
+}
+// The same video file, whatever it is called: its size and the first megabyte.
+async function fingerprint(file) {
+  const hash = await crypto.subtle.digest("SHA-256", await file.slice(0, 1 << 20).arrayBuffer());
+  return `${file.size}:${[...new Uint8Array(hash)].slice(0, 8).map((b) => b.toString(16).padStart(2, "0")).join("")}`;
+}
 
 // ---------- the book ----------
 function layout() {
@@ -205,14 +218,21 @@ video.addEventListener("pause", () => Music.duck(false));
 $("#close-player").addEventListener("click", () => { video.pause(); $("#player").hidden = true; });
 
 // ---------- making a recipe ----------
-$("#file").addEventListener("change", (e) => e.target.files[0] && run(e.target.files[0]));
+let replacing = null;              // the recipe a new video is about to replace, chosen in the index
+$("#file").addEventListener("change", (e) => { const r = replacing; replacing = null; e.target.files[0] && run(e.target.files[0], r); });
+$("#file").addEventListener("cancel", () => { replacing = null; });
 
-async function run(file) {
+async function run(file, replaceId = null) {
   const t0 = performance.now();
   show(chapterStart.intro);
   $("#file").value = "";                               // choosing the same file again still works
   try {
     if (!Auth.signedIn) throw new Error("sign in first");
+    const fp = await fingerprint(file);
+    const same = entries.find((e) => e.video === fp && !e.sample);
+    const old = entries.find((e) => e.id === replaceId) || same;
+    if (same && !replaceId && !confirm(`"${same.recipe.title}" is already in your diary from this video.\nWrite it again and replace it?`))
+      return stage("Your diary is as it was.");
     stage("Opening the video…");
     video.src = URL.createObjectURL(file);
     await once(video, "loadedmetadata");
@@ -240,7 +260,8 @@ async function run(file) {
     await api("POST", `/jobs/${job.id}/transcribe`);
     live.add(job.id);
     const finale = await onVideo(() => finaleCandidates(video.duration));
-    const entry = { id: job.id, saved: Date.now(), recipe: null, shots: {}, stepPics: {}, finalShot: null };
+    // A replacement takes the old recipe's place in the index; the old one goes once the new one is whole.
+    const entry = { id: job.id, saved: old ? old.saved - 1 : Date.now(), video: fp, recipe: null, shots: {}, stepPics: {}, finalShot: null };
 
     // Parts are transcribed side by side; each part's moments are photographed and measured as it lands.
     let looked = 0;
@@ -284,6 +305,7 @@ async function run(file) {
     }
     final.metrics.total_s = Math.round((performance.now() - t0) / 1000);
     await shown(final);
+    if (old) await removeEntry(old.id);
     stage("Written down. Turn the page →");
     refreshQuota();
   } catch (err) {
@@ -394,10 +416,53 @@ function contentsBlocks() {
   const head = html(`<h2>इस डायरी में · In this diary</h2>`);
   if (!entries.length) return [head, html(`<p class="lede">No recipes yet. Choose a cooking video on the first page to write the first one.</p>`)];
   return [head, ...entries.map((e) => {
-    const b = html(`<button class="toc" data-id="${e.id}"><span>${esc(e.recipe.title || "Her recipe")}${e.sample ? ' <small class="tag">sample</small>' : ""}</span><span class="dots"></span><span class="pg"></span></button>`);
-    b.addEventListener("click", () => show(chapterStart[e.id]));
+    const title = e.recipe.title || "Her recipe";
+    const b = html(`<button class="toc" data-id="${e.id}"${e.sample ? "" : ' aria-haspopup="menu"'}><span>${esc(title)}${e.sample ? ' <small class="tag">sample</small>' : ""}</span><span class="dots"></span><span class="pg"></span></button>`);
+    b.addEventListener("click", () => { if (!b.dataset.pressed) show(chapterStart[e.id]); delete b.dataset.pressed; });
+    if (!e.sample) {
+      b.addEventListener("contextmenu", (ev) => { ev.preventDefault(); recipeMenu(e, ev.clientX, ev.clientY, b); });
+      let hold;                        // a long press on a phone: iPhones never send contextmenu
+      b.addEventListener("touchstart", (ev) => {
+        const t = ev.touches[0];
+        hold = setTimeout(() => { b.dataset.pressed = "1"; recipeMenu(e, t.clientX, t.clientY, b); }, 550);
+      }, { passive: true });
+      ["touchend", "touchmove", "touchcancel"].forEach((k) => b.addEventListener(k, () => clearTimeout(hold), { passive: true }));
+    }
     return b;
   })];
+}
+
+// Right-click or long press on one of your recipes in the index: rename it, write it again from a new video, or remove it.
+function recipeMenu(e, x, y, from) {
+  document.querySelector(".recipe-menu")?.remove();
+  const title = e.recipe.title || "Her recipe";
+  const m = html(`<div class="recipe-menu" role="menu" aria-label="${esc(title)}">
+    <form class="rename"><input aria-label="Recipe name" value="${esc(title)}" maxlength="80"><button>Save</button></form>
+    <button role="menuitem" class="redo">Write it again from a new video</button>
+    <button role="menuitem" class="drop">Remove from the diary</button></div>`);
+  document.body.append(m);              // not inside the page: a turning page would carry it off
+  m.style.left = Math.min(x, innerWidth - m.offsetWidth - 8) + "px";
+  m.style.top = Math.min(y, innerHeight - m.offsetHeight - 8) + "px";
+  const close = () => { m.remove(); removeEventListener("pointerdown", outside, true); from.focus(); };
+  const outside = (ev) => { if (!m.contains(ev.target)) close(); };
+  addEventListener("pointerdown", outside, true);
+  m.addEventListener("keydown", (ev) => { if (ev.key === "Escape") close(); });
+  m.querySelector(".rename").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const name = m.querySelector("input").value.trim();
+    close();
+    if (!name || name === title) return;
+    e.recipe.title = name;
+    await saveEntry(e);
+    entries = [...SAMPLES, ...await loadEntries()];
+    layout();
+  });
+  m.querySelector(".redo").addEventListener("click", () => { close(); replacing = e.id; $("#file").click(); });
+  m.querySelector(".drop").addEventListener("click", () => {
+    close();
+    if (confirm(`Remove "${title}" from your diary? This can't be undone.`)) removeEntry(e.id);
+  });
+  m.querySelector("input").focus();
 }
 
 function recipeBlocks({ id, recipe: r, shots = {}, stepPics = {}, stepShots = [], finalShot, sample }) {

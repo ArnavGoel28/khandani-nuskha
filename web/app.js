@@ -324,6 +324,7 @@ async function capture(cues, budget = MAX_FRAMES) {
     budget -= times.length;
     for (const t of times) {
       if (bytes > FRAME_BYTES) break;
+      await whileVisible();
       video.currentTime = t;
       await once(video, "seeked");
       // 512 px is plenty to judge a ladle or a colour, and Nova charges for images by size
@@ -373,8 +374,20 @@ function wav(pcm) {
 let videoBusy = Promise.resolve();
 function onVideo(fn) { const p = videoBusy.then(fn); videoBusy = p.catch(() => {}); return p; }
 
+// A hidden tab doesn't draw new video frames: every photo would be the same old frame. Wait until it's seen.
+async function whileVisible() {
+  if (!document.hidden) return;
+  const was = $("#stage").textContent;
+  stage("Paused: the photos come from your video on this page, so keep this tab open.");
+  await new Promise((r) => document.addEventListener("visibilitychange", function back() {
+    if (!document.hidden) { document.removeEventListener("visibilitychange", back); r(); }
+  }));
+  stage(was);
+}
+
 // One still at a time, at most `width` px wide.
 async function still(t, width, quality) {
+  await whileVisible();
   video.currentTime = Math.max(0, Math.min(t, video.duration - 0.1));
   await once(video, "seeked");
   const canvas = document.createElement("canvas");

@@ -1,11 +1,12 @@
 """One Lambda behind a Function URL. Everything that costs money needs a signed-in user.
   GET  /me                       -> what you have left today                          (signed in)
-  POST /jobs                     -> {id, upload: presigned POST}                      (signed in)
+  POST /jobs {parts}             -> {id, uploads: one presigned POST per sound part}  (signed in)
   POST /jobs/{id}/transcribe     -> checks the real length, reserves your limits,
-                                    starts Amazon Transcribe (Hindi + English)       (signed in, owner)
-  GET  /jobs/{id}                -> status; when transcribed: cues + frame times      (signed in, owner)
-  POST /jobs/{id}/look           {frames: {cueIndex: [b64 jpeg]}, colours: {...}}
-                                 -> Nova looks only at those frames; runs once per job (signed in, owner)
+                                    starts one Transcribe job per part, side by side  (signed in, owner)
+  GET  /jobs/{id}/parts/{k}      -> part k's status; when transcribed: cues + frame times (signed in, owner)
+  POST /jobs/{id}/parts/{k}/look {frames: {cueIndex: [b64 jpeg]}, colours, finale (last part)}
+                                 -> Nova writes part k once; returns every part done so far, combined
+The sound comes in PART_S-second parts so each is transcribed and written while the next is still going.
   GET  /recipes/{id}             -> a finished recipe (ids are random and unguessable)
 """
 import base64, json, os, re, time, traceback, uuid
@@ -18,14 +19,17 @@ import guard
 from andaaz import find_cues, frame_times, words_from_transcribe
 from media import HEADER, BadAudio, wav_seconds
 from recipe import (FINALE_PROMPT, OCR_PROMPT, finale_pick, RECIPE_PROMPT, amount_fact, caption_confirmed, check_recipe,
-                    is_amount_caption, look_prompt, parse_json, state_fact, state_prompt)
+                    is_amount_caption, look_prompt, parse_json, state_fact, state_prompt, tidy_ingredients)
 
 BUCKET = os.environ["BUCKET"]
 MODEL = os.environ.get("MODEL_ID", "apac.amazon.nova-lite-v1:0")
 MAX_FRAMES = 40                       # hard cap per recipe: cost guard
 MAX_FINALE = 8                        # candidate frames for "your dish should look like this"
 MAX_FRAME_BYTES = 200_000
-MAX_AUDIO_BYTES = 20 * 1024 * 1024    # 10 minutes of 16 kHz mono WAV is 19.2 MB
+PART_S, OVERLAP_S, LAST_EXTRA_S = 100, 2, 10   # the browser cuts the sound the same way
+MAX_PART_S = PART_S + OVERLAP_S + LAST_EXTRA_S
+MAX_PARTS = 7                         # 10 minutes
+MAX_PART_BYTES = HEADER + (MAX_PART_S + 1) * 32000
 
 REGION = os.environ.get("AWS_REGION", "ap-south-1")
 # Regional address: the global one answers uploads outside us-east-1 with a redirect browsers won't follow.
@@ -62,15 +66,17 @@ def handler(event, _ctx):
         if method == "GET" and parts == ["me"]:
             return _resp(200, guard.usage(user))
         if method == "POST" and parts == ["jobs"]:
-            return _resp(200, new_job(user))
+            return _resp(200, new_job(user, body))
         if len(parts) >= 2 and parts[0] == "jobs":
             meta = _owned(parts[1], user)
             if method == "POST" and parts[2:] == ["transcribe"]:
                 return _resp(200, start(parts[1], user, meta))
-            if method == "GET" and len(parts) == 2:
-                return _resp(200, status(parts[1], meta))
-            if method == "POST" and parts[2:] == ["look"]:
-                return _resp(200, look(parts[1], meta, body))
+            if len(parts) >= 4 and parts[2] == "parts" and parts[3].isdigit() and int(parts[3]) < meta.get("parts", 0):
+                k = int(parts[3])
+                if method == "GET" and len(parts) == 4:
+                    return _resp(200, status(parts[1], meta, k))
+                if method == "POST" and parts[4:] == ["look"]:
+                    return _resp(200, look(parts[1], meta, k, body))
         return _resp(404, {"error": "not found"})
     except guard.Unauthorized as e:
         return _resp(401, {"error": str(e)})
@@ -87,14 +93,17 @@ def handler(event, _ctx):
         return _resp(500, {"error": "something went wrong on our side; please try again"})
 
 
-def new_job(user):
+def new_job(user, body):
+    n = body.get("parts")
+    if not isinstance(n, int) or isinstance(n, bool) or not 1 <= n <= MAX_PARTS:
+        raise ValueError(f"parts must be 1 to {MAX_PARTS}")
     jid = uuid.uuid4().hex
-    _put_json(f"jobs/{jid}/meta.json", {"owner": user, "created": time.time()})
-    post = s3.generate_presigned_post(
-        BUCKET, f"uploads/{jid}/audio.wav",
-        Conditions=[["content-length-range", 1, MAX_AUDIO_BYTES], ["eq", "$Content-Type", "audio/wav"]],
-        ExpiresIn=900)
-    return {"id": jid, "upload": post}
+    _put_json(f"jobs/{jid}/meta.json", {"owner": user, "created": time.time(), "parts": n})
+    uploads = [s3.generate_presigned_post(
+        BUCKET, f"uploads/{jid}/part{k}.wav",
+        Conditions=[["content-length-range", 1, MAX_PART_BYTES], ["eq", "$Content-Type", "audio/wav"]],
+        ExpiresIn=900) for k in range(n)]
+    return {"id": jid, "uploads": uploads}
 
 
 def _owned(jid, user):
@@ -110,25 +119,33 @@ def _owned(jid, user):
 def start(jid, user, meta):
     if meta.get("started"):
         return {"id": jid, "status": "transcribing"}        # a retry: don't start (or charge) twice
-    key = f"uploads/{jid}/audio.wav"
-    try:
-        size = s3.head_object(Bucket=BUCKET, Key=key)["ContentLength"]
-    except Exception:
-        raise ValueError("the sound hasn't finished uploading")
-    head = s3.get_object(Bucket=BUCKET, Key=key, Range=f"bytes=0-{HEADER - 1}")["Body"].read()
-    seconds = wav_seconds(head, size)                       # the real length, from the file itself
+    n, lengths = meta["parts"], []
+    for k in range(n):
+        key = f"uploads/{jid}/part{k}.wav"
+        try:
+            size = s3.head_object(Bucket=BUCKET, Key=key)["ContentLength"]
+        except Exception:
+            raise ValueError("the sound hasn't finished uploading")
+        head = s3.get_object(Bucket=BUCKET, Key=key, Range=f"bytes=0-{HEADER - 1}")["Body"].read()
+        lengths.append(wav_seconds(head, size))             # the real length, from the file itself
+    if max(lengths) > MAX_PART_S + 0.5:
+        raise ValueError("a sound part is longer than the app makes")
+    seconds = sum(lengths) - (n - 1) * OVERLAP_S            # the video's length; the overlaps aren't the cook's time
     if seconds < 5:
         raise ValueError("the video is too short to have a recipe in it")
     guard.reserve(user, seconds)
     try:
-        transcribe.start_transcription_job(
-            TranscriptionJobName=f"nuskha-{jid}", MediaFormat="wav", MediaSampleRateHertz=16000,
-            Media={"MediaFileUri": f"s3://{BUCKET}/{key}"},
-            OutputBucketName=BUCKET, OutputKey=f"jobs/{jid}/transcript.json",
-            IdentifyMultipleLanguages=True, LanguageOptions=["hi-IN", "en-IN"])
-    except transcribe.exceptions.ConflictException:
-        guard.refund(user, seconds)                         # a double click: the first one is already running
-        return {"id": jid, "status": "transcribing"}
+        for k in range(n):
+            try:
+                transcribe.start_transcription_job(
+                    TranscriptionJobName=f"nuskha-{jid}-{k}", MediaFormat="wav", MediaSampleRateHertz=16000,
+                    Media={"MediaFileUri": f"s3://{BUCKET}/uploads/{jid}/part{k}.wav"},
+                    OutputBucketName=BUCKET, OutputKey=f"jobs/{jid}/transcript{k}.json",
+                    IdentifyMultipleLanguages=True, LanguageOptions=["hi-IN", "en-IN"])
+            except transcribe.exceptions.ConflictException:
+                if k == 0:                                  # a double click: the first one is already running
+                    guard.refund(user, seconds)
+                    return {"id": jid, "status": "transcribing"}
     except Exception:
         guard.refund(user, seconds)
         raise
@@ -137,34 +154,44 @@ def start(jid, user, meta):
     return {"id": jid, "status": "transcribing", "duration": seconds}
 
 
-def status(jid, meta):
+def part_words(words, k, n):
+    """Part k's words on the video's clock. Overlaps are split at their middle, so each word is kept once."""
+    off = k * PART_S
+    lo = off + (OVERLAP_S / 2 if k else 0)
+    hi = off + PART_S + OVERLAP_S / 2 if k < n - 1 else float("inf")
+    moved = [{**w, "start": w["start"] + off, "end": w["end"] + off} for w in words]
+    return [w for w in moved if lo <= w["start"] < hi]
+
+
+def status(jid, meta, k):
     try:
-        return _get_json(f"jobs/{jid}/cues.json")  # already done: serve the cached answer
+        return _get_json(f"jobs/{jid}/cues{k}.json")  # already done: serve the cached answer
     except s3.exceptions.NoSuchKey:
         pass
     if not meta.get("started"):
         return {"id": jid, "status": "waiting"}
-    job = transcribe.get_transcription_job(TranscriptionJobName=f"nuskha-{jid}")["TranscriptionJob"]
+    job = transcribe.get_transcription_job(TranscriptionJobName=f"nuskha-{jid}-{k}")["TranscriptionJob"]
     st = job["TranscriptionJobStatus"]
     if st != "COMPLETED":
         return {"id": jid, "status": st.lower(), "reason": job.get("FailureReason")}
-    words = words_from_transcribe(_get_json(f"jobs/{jid}/transcript.json"))
-    cues = find_cues(words, meta["duration"])
+    words = part_words(words_from_transcribe(_get_json(f"jobs/{jid}/transcript{k}.json")), k, meta["parts"])
+    cues = find_cues(words, meta["duration"], intro=k == 0)
     for c in cues:
         c["frames"] = frame_times(c)
-    out = {"id": jid, "status": "ready", "duration": meta["duration"], "cues": cues,
+    out = {"id": jid, "part": k, "status": "ready", "duration": meta["duration"], "cues": cues,
            "transcribe_s": round(time.time() - meta["started"], 1),
            "said": _said(words)}
-    _put_json(f"jobs/{jid}/cues.json", out)
+    _put_json(f"jobs/{jid}/cues{k}.json", out)
     return out
 
 
-def look(jid, meta, body):
+def look(jid, meta, k, body):
     try:
-        return _get_json(f"recipes/{jid}.json")              # Nova runs once per video, never again
+        _get_json(f"recipes/{jid}/part{k}.json")              # Nova writes each part once, never again
+        return combine(jid, meta)
     except s3.exceptions.NoSuchKey:
         pass
-    job = status(jid, meta)
+    job = status(jid, meta, k)
     if job.get("status") != "ready":
         raise ValueError("transcript not ready")
     n = len(job["cues"])
@@ -194,20 +221,57 @@ def look(jid, meta, body):
         facts = list(pool.map(one, range(n)))
 
     said = "\n".join(f"{s['t']:.0f}: {s['text']}" for s in job["said"])
-    draft = parse_json(_converse([], RECIPE_PROMPT.format(
-        said=said, facts=json.dumps(facts, ensure_ascii=False)), usage, 2000)) or {}
+    n_parts = meta["parts"]
+    part_note = (f"This is part {k + 1} of {n_parts} of the video: write only what happens in this part. "
+                 f"The title is the dish's own name.\n") if n_parts > 1 else ""
+    prompt = part_note + RECIPE_PROMPT.format(said=said, facts=json.dumps(facts, ensure_ascii=False))
+    draft = parse_json(_converse([], prompt, usage, 2000)) or {}
+    if not draft.get("steps") and job["said"]:         # Nova sometimes cuts its JSON short: one more try
+        draft = parse_json(_converse([], prompt, usage, 2000)) or {}
     recipe, problems = check_recipe(draft, said, facts)
     finale = body.get("finale") or []
-    if isinstance(finale, list) and 0 < len(finale) <= MAX_FINALE:
+    if k == n_parts - 1 and isinstance(finale, list) and 0 < len(finale) <= MAX_FINALE:
         imgs = [_jpeg(b) for b in finale]
         prompt = FINALE_PROMPT.format(n=len(imgs), title=recipe.get("title") or "this dish")
         recipe["finale"] = finale_pick(parse_json(_converse(imgs, prompt, usage, 30, labels=True)), len(imgs))
-    recipe.update({"id": jid, "facts": facts, "problems": problems, "duration": job["duration"],
+    recipe.update({"facts": facts, "problems": problems,
                    "metrics": {"frames_sent": sum(len(v) for v in frames.values()),
                                "look_s": round(time.time() - t0, 1),
                                "transcribe_s": job.get("transcribe_s"), **usage}})
-    _put_json(f"recipes/{jid}.json", recipe)
-    return recipe
+    _put_json(f"recipes/{jid}/part{k}.json", recipe)
+    return combine(jid, meta)
+
+
+def combine(jid, meta):
+    """Every part written so far, as one recipe. When all are in, it is saved for the public link."""
+    n, done = meta["parts"], {}
+    for k in range(n):
+        try:
+            done[k] = _get_json(f"recipes/{jid}/part{k}.json")
+        except s3.exceptions.NoSuchKey:
+            pass
+    return combine_parts(jid, meta["duration"], n, done, lambda r: _put_json(f"recipes/{jid}.json", r))
+
+
+def combine_parts(jid, duration, n, done, save):
+    out = {"id": jid, "duration": duration, "parts": n, "done": sorted(done), "title": None,
+           "ingredients": [], "steps": [], "facts": [], "problems": [], "finale": None,
+           "metrics": {"frames_sent": 0, "calls": 0, "inputTokens": 0, "outputTokens": 0, "look_s": 0}}
+    for k in sorted(done):
+        r, base = done[k], len(out["facts"])
+        out["title"] = out["title"] or r.get("title")
+        out["ingredients"] += r.get("ingredients") or []
+        out["steps"] += [{**s, "part": k, "cue": s["cue"] + base if isinstance(s.get("cue"), int) else None} for s in r.get("steps") or []]
+        out["facts"] += r.get("facts") or []
+        out["problems"] += r.get("problems") or []
+        out["finale"] = r.get("finale", out["finale"])
+        for m, v in (r.get("metrics") or {}).items():
+            if m in out["metrics"] and isinstance(v, (int, float)):
+                out["metrics"][m] = max(out["metrics"][m], v) if m == "look_s" else out["metrics"][m] + v
+    out["ingredients"] = tidy_ingredients(out["ingredients"])   # one line each; used twice keeps both amounts
+    if len(done) == n:
+        save(out)
+    return out
 
 
 def _converse(images, prompt, usage, max_tokens, labels=False):

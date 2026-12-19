@@ -90,10 +90,10 @@ def cooking_starts(words, duration=None):
     return INTRO_S if (duration or 0) >= INTRO_MIN_VIDEO_S else 0.0
 
 
-def find_cues(words, duration=None):
+def find_cues(words, duration=None, intro=True):
     """Return cues in time order. Each: phrase, kind, start, end, said (context), look=[t0, t1]."""
     toks = [norm(w["w"]) for w in words]
-    begin = cooking_starts(words, duration) if words else 0.0
+    begin = cooking_starts(words, duration) if words and intro else 0.0   # only the first part has an intro
     cues, i = [], 0
     while i < len(words):
         if words[i]["start"] < begin:

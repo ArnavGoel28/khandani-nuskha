@@ -44,6 +44,8 @@ List each ingredient once. If it is used twice with different amounts, give both
 e.g. "2 spoons (to cook) + 3 spoons (for the tadka)". Water, gravy and the mixture in the pan are not ingredients.
 Keep Hindi names of Indian greens, spices and ingredients (bathua, kasuri methi, makki ka atta); never swap in
 an English lookalike. An amount the cook implies but doesn't say (e.g. "as much as the sarson") has source "estimated".
+Copy each "quote" in Devanagari letters, never as \\u escape codes (they use up the reply's length).
+Names and amounts stay in English, with the cook's Hindi words in brackets, e.g. "3 spoons (तीन चम्मच)".
 Reply with JSON only:
 {{"title": "...",
   "ingredients": [{{"name": "...", "amount": "...", "source": "said" | "shown" | "estimated" | "unknown", "t": <seconds or null>}}],

@@ -3,12 +3,14 @@
 const API = window.NUSKHA_API.replace(/\/$/, "");
 const MAX_FRAMES = 40;           // matches the server cap
 const FRAME_BYTES = 3_600_000;   // cue frames; the finale candidates add about 0.3 MB
-const FINALE_FRAMES = 8;   // all frames together, as base64: well under Lambda's 6 MB request limit
+const FINALE_FRAMES = 8;
+const PART_S = 100, OVERLAP_S = 2, LAST_EXTRA_S = 10;   // matches the server: sound goes up in parts   // all frames together, as base64: well under Lambda's 6 MB request limit
 const $ = (s) => document.querySelector(s);
 const video = $("#video"), book = $("#book"), cover = $("#cover");
 const intro = [...$("#intro-src").children];   // first-page blocks, moved onto pages at layout time
 let leaves = [cover], cur = 0, entries = [], chapterStart = {};
 const live = new Set();          // recipes whose video is open in this tab, so "hear her" can play
+const fresh = {};                // recipe id -> the part just written, which writes itself in on the page
 
 // ---------- saved recipes: IndexedDB keeps them, frames included, on this device ----------
 const db = new Promise((res, rej) => {
@@ -27,10 +29,14 @@ const loadEntries = async () => (await store("readonly", (s) => s.getAll())).sor
 
 // ---------- the book ----------
 function layout() {
+  // A recipe still being written gets new pages; keep the reader on the step they were reading.
+  const anchor = leaves[cur]?.querySelector("[data-anchor]")?.dataset.anchor;
   leaves.slice(1).forEach((l) => l.remove());
   leaves = [cover]; chapterStart = {};
   const chapters = [["intro", intro], ["contents", contentsBlocks()], ...entries.map((e) => [e.id, recipeBlocks(e)])];
   for (const [id, blocks] of chapters) { chapterStart[id] = leaves.length; paginate(blocks); }
+  const kept = anchor ? leaves.findIndex((l) => l.querySelector(`[data-anchor="${CSS.escape(anchor)}"]`)) : -1;
+  if (kept > 0) cur = kept;
   book.querySelectorAll(".toc").forEach((b) => { b.querySelector(".pg").textContent = chapterStart[b.dataset.id]; });
   leaves.forEach((l, i) => { l.style.zIndex = leaves.length - i; const f = l.querySelector(".folio"); if (f) f.textContent = `— ${i} —`; });
   Flip.clear();
@@ -210,50 +216,60 @@ async function run(file) {
       throw new Error("you've reached today's limit. Try again tomorrow.");
 
     stage("Taking out the sound…");
-    const sound = await soundOf(file);
+    const sounds = await soundParts(file);
+    const n = sounds.length;
     stage("Sending only the sound…");
-    const job = await api("POST", "/jobs");
-    const form = new FormData();
-    Object.entries(job.upload.fields).forEach(([k, v]) => form.append(k, v));
-    form.append("Content-Type", "audio/wav");
-    form.append("file", sound);
-    const up = await fetch(job.upload.url, { method: "POST", body: form }).catch(() => null);
-    if (!up || !up.ok) throw new Error("the upload didn't go through" + (up ? ` (${up.status})` : ""));
+    const job = await api("POST", "/jobs", { parts: n });
+    await Promise.all(job.uploads.map(async (u, k) => {
+      const form = new FormData();
+      Object.entries(u.fields).forEach(([f, v]) => form.append(f, v));
+      form.append("Content-Type", "audio/wav");
+      form.append("file", sounds[k]);
+      const up = await fetch(u.url, { method: "POST", body: form }).catch(() => null);
+      if (!up || !up.ok) throw new Error("the upload didn't go through" + (up ? ` (${up.status})` : ""));
+    }));
 
     stage("Listening…");
     await api("POST", `/jobs/${job.id}/transcribe`);
-    let st;
-    do {
-      await sleep(4000);
-      st = await api("GET", `/jobs/${job.id}`);
-      if (st.status === "failed") throw new Error("Transcription failed: " + (st.reason || ""));
-    } while (st.status !== "ready");
-
-    stage(`Found ${st.cues.length} andaaz moments. Looking closely…`);
-    const { frames, colours, shots } = await capture(st.cues);
-
-    const finale = await finaleCandidates(st.duration);
-    stage("Writing it down…");
-    const recipe = await api("POST", `/jobs/${job.id}/look`, { frames, colours, finale: finale.map((j) => j.split(",")[1]) });
-    stage("Pasting in the photos…");
-    const pics = await stepPhotos(recipe, finale);
-    recipe.metrics.total_s = Math.round((performance.now() - t0) / 1000);
     live.add(job.id);
-    await saveEntry({ id: job.id, saved: Date.now(), recipe, shots, ...pics });
-    entries = [...SAMPLES, ...await loadEntries()];
-    stage("Written down. Turn the page →");
+    const finale = await onVideo(() => finaleCandidates(video.duration));
+    const entry = { id: job.id, saved: Date.now(), recipe: null, shots: {}, stepPics: {}, finalShot: null };
+
+    // Each part is captured and written as soon as its transcript lands; its pages show at once.
+    const part = async (k) => {
+      let st;
+      do {
+        await sleep(3000);
+        st = await api("GET", `/jobs/${job.id}/parts/${k}`);
+        if (st.status === "failed") throw new Error("Transcription failed: " + (st.reason || ""));
+      } while (st.status !== "ready");
+      const { frames, colours, shots } = await onVideo(() => capture(st.cues, Math.ceil(MAX_FRAMES / n)));
+      Object.assign(entry.shots, shots);
+      const r = await api("POST", `/jobs/${job.id}/parts/${k}/look`,
+        { frames, colours, ...(k === n - 1 && { finale: finale.map((j) => j.split(",")[1]) }) });
+      if (!entry.recipe || r.done.length > entry.recipe.done.length) entry.recipe = r;   // the fullest answer wins
+      await onVideo(() => stepPhotos(entry));
+      if (entry.recipe.done.length === n) entry.recipe.metrics.total_s = Math.round((performance.now() - t0) / 1000);
+      await saveEntry(entry);
+      const first = !entries.some((e) => e.id === job.id);
+      fresh[job.id] = k;
+      entries = [...SAMPLES, ...await loadEntries()];
+      layout();
+      if (first) show(chapterStart[job.id]);
+      stage(entry.recipe.done.length < n ? `Part ${entry.recipe.done.length} of ${n} written. Start reading; the rest is on its way →`
+                                         : "Written down. Turn the page →");
+    };
+    await Promise.all([...Array(n).keys()].map(part));
     refreshQuota();
-    layout();
-    show(chapterStart[job.id]);
   } catch (err) {
     stage("Something went wrong: " + err.message, true);
   }
 }
 
 // Grab frames only at the moments her words point to. State cues also get a colour reading.
-async function capture(cues) {
+async function capture(cues, budget = MAX_FRAMES) {
   const frames = {}, colours = {}, shots = {};
-  let budget = MAX_FRAMES, bytes = 0;
+  let bytes = 0;
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   for (const [i, cue] of cues.entries()) {
@@ -272,7 +288,7 @@ async function capture(cues) {
       if (bytes + b64.length > FRAME_BYTES) break;
       bytes += b64.length;
       (frames[i] ||= []).push(b64);
-      (shots[i] ||= []).push(jpg);
+      (shots[cue.start] ||= []).push(jpg);            // keyed by time: cue numbers restart in every part
       if (cue.kind === "state") (colours[i] ||= []).push(centreColour(ctx, w, h));
     }
   }
@@ -281,7 +297,7 @@ async function capture(cues) {
 
 // The video never leaves this device: Transcribe only needs the sound, as 16 kHz mono WAV
 // (about 1.9 MB a minute, a tenth of a 720p video). The server checks this exact format.
-async function soundOf(file) {
+async function soundParts(file) {
   let decoded;
   try { decoded = await new AudioContext().decodeAudioData(await file.arrayBuffer()); }
   catch { throw new Error("couldn't read the sound in this video"); }
@@ -289,6 +305,13 @@ async function soundOf(file) {
   const src = off.createBufferSource();
   src.buffer = decoded; src.connect(off.destination); src.start();
   const pcm = (await off.startRendering()).getChannelData(0);
+  // ~100 s parts, each heard 2 s past its end so no word is cut; the last part takes up to 10 s more.
+  const n = Math.max(1, Math.ceil((pcm.length / 16000 - LAST_EXTRA_S) / PART_S));
+  return [...Array(n).keys()].map((k) =>
+    wav(pcm.subarray(k * PART_S * 16000, k === n - 1 ? pcm.length : ((k + 1) * PART_S + OVERLAP_S) * 16000)));
+}
+
+function wav(pcm) {
   const v = new DataView(new ArrayBuffer(44 + pcm.length * 2));
   const tag = (at, s) => [...s].forEach((c, i) => v.setUint8(at + i, c.charCodeAt(0)));
   tag(0, "RIFF"); v.setUint32(4, 36 + pcm.length * 2, true); tag(8, "WAVEfmt ");
@@ -298,6 +321,10 @@ async function soundOf(file) {
   pcm.forEach((x, i) => v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 0x7fff, true));
   return new Blob([v], { type: "audio/wav" });
 }
+
+// One <video> element: parts finish in any order, so their seeks take turns.
+let videoBusy = Promise.resolve();
+function onVideo(fn) { const p = videoBusy.then(fn); videoBusy = p.catch(() => {}); return p; }
 
 // One still at a time, at most `width` px wide.
 async function still(t, width, quality) {
@@ -318,15 +345,14 @@ async function finaleCandidates(duration) {
 }
 
 // A photo for every step, taken in the browser from the video itself: no upload, no model, no cost.
-async function stepPhotos(recipe, finale) {
-  const stepShots = [];
-  for (const s of recipe.steps || []) stepShots.push(s.t == null ? null : await still(s.t + 2, 480, 0.7));
-  let finalShot = null;
-  if (recipe.finale != null) {
-    const t = video.duration * (0.7 + 0.29 * recipe.finale / (FINALE_FRAMES - 1));
-    finalShot = await still(t, 960, 0.8);          // the picked frame again, big enough for the closing page
+// Only steps that don't have one yet: a recipe gets new steps as each part is written.
+async function stepPhotos(entry) {
+  const r = entry.recipe;
+  for (const s of r.steps || []) if (s.t != null && !entry.stepPics[s.t]) entry.stepPics[s.t] = await still(s.t + 2, 480, 0.7);
+  if (r.finale != null && !entry.finalShot) {
+    const t = video.duration * (0.7 + 0.29 * r.finale / (FINALE_FRAMES - 1));
+    entry.finalShot = await still(t, 960, 0.8);    // the picked frame again, big enough for the closing page
   }
-  return { stepShots, finalShot };
 }
 
 // Average colour of the middle of the frame: where the pan usually is.
@@ -349,30 +375,47 @@ function contentsBlocks() {
   })];
 }
 
-function recipeBlocks({ id, recipe: r, shots = {}, stepShots = [], finalShot, sample }) {
+function recipeBlocks({ id, recipe: r, shots = {}, stepPics = {}, stepShots = [], finalShot, sample }) {
   const hearBtn = (t, label) => (live.has(id) && t != null ? `<button class="hear" data-t="${t}">▶ ${label}</button>` : "");
   const facts = r.facts || [], m = r.metrics || {}, problems = r.problems || [];
+  const writing = r.parts && r.done.length < r.parts;   // some parts of the video are still being written
+  const stepBlocks = () => {
+    const out = [], steps = r.steps || [];
+    let n = 0;
+    for (let k = 0; k < (r.parts || 1); k++) {
+      if (r.parts && !r.done.includes(k)) {           // a part still being written holds its place
+        if (!out.length || !out[out.length - 1].classList.contains("writing"))
+          out.push(html(`<p class="writing">writing the next part of the video</p>`));
+        continue;
+      }
+      for (const s of steps.filter((x) => !r.parts || x.part === k)) {
+        const f = s.cue == null ? null : facts[s.cue];
+        const cuePics = f ? shots[f.t] || shots[s.cue] || [] : [];   // older diaries keyed them by cue number
+        const pic = stepPics[s.t] || stepShots[n];
+        const photo = !cuePics.length && pic                 // the cue's own frames already show this step
+          ? `<figure class="print side"><img src="${pic}" alt="step ${n + 1} in the video"></figure>` : "";
+        out.push(html(`<div class="step${fresh[id] === k ? " fresh" : ""}" data-anchor="${id}:s:${s.t}">${photo}<p><span class="num">${n + 1}.</span>${esc(s.text)} ${hearBtn(s.t, fmt(s.t))}</p>${f ? factHtml(f, cuePics) : ""}</div>`));
+        n++;
+      }
+    }
+    return out;
+  };
   const blocks = [
     html(`<h1>${esc(r.title || "Her recipe")}</h1>`),
     html(sample
       ? `<p class="by sample-note">sample recipe · made-up data to show how the diary works</p>`
       : `<p class="by">written down from the video · ${fmt(r.duration || 0)} of cooking</p>`),
     html(`<h2>What goes in</h2>`),
-    ...(r.ingredients || []).map((g) => html(`<p class="ing"><span class="name">${esc(g.name)}</span> — <span class="amt">${esc(g.amount || "")}</span> ${badge(g)} ${hearBtn(g.t, "hear her")}</p>`)),
+    ...(r.ingredients || []).map((g) => html(`<p class="ing" data-anchor="${id}:i:${esc(g.name)}"><span class="name">${esc(g.name)}</span> — <span class="amt">${esc(g.amount || "")}</span> ${badge(g)} ${hearBtn(g.t, "hear her")}</p>`)),
+    ...(writing ? [html(`<p class="writing">more may be added as the rest of the video is written</p>`)] : []),
     html(`<h2>How it's done</h2>`),
-    ...(r.steps || []).map((s, n) => {
-      const f = s.cue == null ? null : facts[s.cue];
-      const cuePics = f ? shots[s.cue] || [] : [];
-      const photo = !cuePics.length && stepShots[n]          // the cue's own frames already show this step
-        ? `<figure class="print side"><img src="${stepShots[n]}" alt="step ${n + 1} in the video"></figure>` : "";
-      return html(`<div class="step">${photo}<p><span class="num">${n + 1}.</span>${esc(s.text)} ${hearBtn(s.t, fmt(s.t))}</p>${f ? factHtml(f, cuePics) : ""}</div>`);
-    }),
+    ...stepBlocks(),
     ...(finalShot ? [html(`<div class="ready"><h2>Your ${esc(r.title || "dish")} is ready</h2>
       <p>It should look like this:</p>
       <figure class="print final"><img src="${finalShot}" alt="the finished ${esc(r.title || "dish")} in the video"></figure></div>`)] : []),
-    html(`<footer class="metrics"><p>${m.frames_sent ?? "?"} frames looked at, not ${Math.round(r.duration || 0)} seconds of video ·
+    ...writing ? [] : [html(`<footer class="metrics"><p>${m.frames_sent ?? "?"} frames looked at, not ${Math.round(r.duration || 0)} seconds of video ·
       ${m.calls ?? "?"} model calls · ${(m.inputTokens || 0) + (m.outputTokens || 0)} tokens · ${m.total_s ?? "?"}s start to finish</p>
-      ${problems.length ? `<p class="warn">Checked and flagged: ${problems.map(esc).join("; ")}</p>` : ""}</footer>`),
+      ${problems.length ? `<p class="warn">Checked and flagged: ${problems.map(esc).join("; ")}</p>` : ""}</footer>`)],
   ];
   blocks.forEach((b) => b.querySelectorAll(".hear").forEach((btn) => btn.addEventListener("click", () => hear(+btn.dataset.t))));
   return blocks;

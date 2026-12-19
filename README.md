@@ -7,6 +7,10 @@ for the vague words (*thoda sa*, *jab tak*, *itna*), looks closely at exactly th
 video, and writes the recipe into an old diary, marking which amounts she said, which were estimated
 from the video, and which it could not check.
 
+Winter is when families cook sarson ka saag, gajar ka halwa and pinni the way the elders always have,
+by feel, and when those recipes, never written down, are lost a little more each year. Khandani Nuskha
+writes one down while the person who knows it is still cooking.
+
 Built for Winter Hacks 2026 (WeMakeDevs × AWS Builder Center). Full writeup coming; the build so far is
 in [docs/DEVLOG.md](docs/DEVLOG.md) and the plan in [docs/PLAN.md](docs/PLAN.md).
 

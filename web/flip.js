@@ -9,6 +9,8 @@ window.Flip = (() => {
   const clamp01 = (x) => Math.max(0, Math.min(1, x));
   const smooth = (x) => { x = clamp01(x); return x * x * (3 - 2 * x); };
   let raf = 0;
+  // a phone-sized page curls smoothly with fewer strips, and each strip is a full copy of the page to draw
+  const detail = () => (innerWidth < 600 ? 12 : 28);
 
   // n strips: 28 makes the curl a smooth cylinder; pages fluttering past mid-jump get fewer (cheaper, unseen)
   function build(st, n) {
@@ -17,7 +19,7 @@ window.Flip = (() => {
     const under = document.createElement("div");       // shadow the curl throws on the page beneath
     under.className = "under";
     const root = document.createElement("div");
-    root.className = n < 28 ? "rig quick" : "rig";
+    root.className = n < detail() ? "rig quick" : "rig";
     under.style.zIndex = root.style.zIndex = leaf.style.zIndex;
     const backClass = leaf.classList.contains("cover") ? "endpaper" : "paper-back";
     const strips = [];
@@ -149,7 +151,7 @@ window.Flip = (() => {
   return {
     // to: 1 = turned over, 0 = lying open. k: spring stiffness. pull: seconds the hand takes (0 = let go).
     // strips: detail of the curl.
-    turn(leaf, book, { to, delay = 0, k = 60, v, pull = 0.3, strips = 28, onStart, onDone }) {
+    turn(leaf, book, { to, delay = 0, k = 60, v, pull = 0.3, strips = detail(), onStart, onDone }) {
       let st = active.get(leaf);
       if (reduce.matches) { if (st) { teardown(st); active.delete(leaf); } land(leaf, to); onStart?.(); onDone?.(); return; }
       if (!st) { st = { leaf, book, p: 1 - to, v: 0 }; active.set(leaf, st); }
@@ -164,7 +166,7 @@ window.Flip = (() => {
     hold(leaf, book, p) {
       let st = active.get(leaf);
       if (!st) { st = { leaf, book, v: 0 }; active.set(leaf, st); }
-      if (!st.root) build(st, 28);
+      if (!st.root) build(st, detail());
       Object.assign(st, { held: true, p, v: 0 });
       kick();
     },

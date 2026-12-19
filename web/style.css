@@ -25,6 +25,7 @@ body { background: radial-gradient(ellipse at 50% 25%, #5a4632, #2a1f17 75%); } 
   --h: min(calc(100dvh - 4.5rem), 1000px);
   position: relative; height: var(--h);
   width: min(calc(100vw - 1.2rem), 760px, calc(var(--h) * .76));
+  touch-action: pan-y pinch-zoom;   /* sideways swipes turn pages; otherwise the phone scrolls and cancels the swipe midway */
   perspective: 1100px; perspective-origin: 62% 45%;   /* a reader's distance: the turning sheet reads as a curve, not a sliver */
   border-radius: 3px 10px 10px 3px;
   box-shadow: 0 22px 50px rgba(0,0,0,.55), 6px 0 0 -1px #e9d9ae, 9px 2px 0 -2px #d8c493;   /* page block edge */

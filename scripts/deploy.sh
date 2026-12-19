@@ -16,7 +16,10 @@ cat > web/config.js <<EOF
 window.NUSKHA_API = "$API";
 window.NUSKHA_AUTH = { region: "$AWS_REGION", clientId: "$CLIENT" };
 EOF
-aws s3 sync web/ "s3://$BUCKET/" --delete --region "$AWS_REGION"
+# browsers re-check each load (a cheap 304); CloudFront keeps a day and is invalidated below
+# cp, not sync: sync skips unchanged files, which would keep their old headers. The site is a few hundred KB.
+aws s3 cp web/ "s3://$BUCKET/" --recursive --region "$AWS_REGION" --cache-control "max-age=0, s-maxage=86400" --only-show-errors
+aws s3 sync web/ "s3://$BUCKET/" --delete --region "$AWS_REGION" --only-show-errors   # removes deleted files
 # CloudFront keeps files for up to a day: drop its copies so the new version shows at once.
 aws cloudfront create-invalidation --distribution-id "$DIST" --paths "/*" --query "Invalidation.Status" --output text
 echo "API: $API"

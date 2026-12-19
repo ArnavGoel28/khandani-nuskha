@@ -33,7 +33,9 @@ The cook is cooking until something visible changes. Reply with JSON only:
 
 RECIPE_PROMPT = """You are writing down a family recipe from a cooking video, for a first-time cook.
 Below is what the cook said (time in seconds: words), and FACTS measured from the video.
-Write in simple English. Keep the cook's own Hindi words in brackets where they carry meaning.
+Write each step's "text" in the language the cook speaks, in its own script (Hindi in Devanagari),
+in simple everyday words, as a grandmother would tell it. Retell, never copy: a step is a short instruction,
+not the cook's sentence. Write the title and ingredient names in that language too.
 Use ONLY quantities that appear in the cook's words or in FACTS. A fact's "caption" is the amount written
 on screen in the video: use it as that ingredient's amount, with source "shown".
 Each step is one action in one short sentence, never a paragraph: a cook does it, then reads the next
@@ -215,7 +217,7 @@ def tidy_ingredients(ings):
     rank = lambda i: (SOURCE_RANK.get(i.get("source"), 9), not numbers_in(str(i.get("amount", ""))))
     best = {}                                                  # dicts keep insertion order
     for ing in ings:
-        key = re.sub(r"[^a-z ]", "", str(ing.get("name", "")).lower()).strip()
+        key = re.sub(r"[^a-z\u0900-\u097f ]", "", str(ing.get("name", "")).lower()).strip()   # Hindi names too
         key = re.sub(r"(es|s)$", "", key)                      # "tomatoes" and "tomato" are one
         if not key or key in NOT_INGREDIENTS:
             continue

@@ -14,7 +14,8 @@ const live = new Set();          // recipes whose video is open in this tab, so 
 const dadi = (key) => {
   let h = 0;
   for (const c of key) h = (h * 31 + c.charCodeAt(0)) | 0;
-  return `<img class="dadi" src="dadi/dadi${(Math.abs(h) % 6) + 1}.webp" alt="" width="229" height="300">`;
+  const k = (Math.abs(h) % 6) + 1;            // pose 2 holds a book with writing on it: never mirrored
+  return `<img class="dadi${k === 2 ? " keep" : ""}" src="dadi/dadi${k}.webp" alt="" width="229" height="300">`;
 };
 const seen = {};                 // recipe id -> steps already on the page; a new one writes itself in
 
@@ -413,9 +414,9 @@ function recipeBlocks({ id, recipe: r, shots = {}, stepPics = {}, stepShots = []
         ? `<figure class="print side"><img src="${pic}" alt="step ${n + 1} in the video"></figure>` : "";
       const key = `${n}:${s.text}`, isNew = live.has(id) && !had.has(key);
       had.add(key);
-      out.push(html(`<div class="step${isNew ? " fresh" : ""}" data-anchor="${id}:s:${n}">${photo}<div class="tell">${dadi(`${id}:${n}`)}<p class="bubble"><span class="num">${n + 1}.</span>${esc(s.text)} ${hearBtn(s.t, fmt(s.t))}</p></div>${f ? factHtml(f, cuePics) : ""}</div>`));
+      out.push(html(`<div class="step${isNew ? " fresh" : ""}${n % 2 ? " alt" : ""}" data-anchor="${id}:s:${n}">${photo}<div class="tell">${dadi(`${id}:${n}`)}<p class="bubble"><span class="num">${n + 1}.</span>${esc(s.text)} ${hearBtn(s.t, fmt(s.t))}</p></div>${f ? factHtml(f, cuePics) : ""}</div>`));
     });
-    if (writing) out.push(html(`<div class="tell">${dadi(`${id}:writing`)}<p class="bubble writing">dadi-ji is writing the next step</p></div>`));
+    if (writing) out.push(html(`<div class="tell${(r.steps || []).length % 2 ? " alt" : ""}">${dadi(`${id}:writing`)}<p class="bubble writing">dadi-ji is writing the next step</p></div>`));
     return out;
   };
   const blocks = [

@@ -175,6 +175,15 @@ class SaagStream(unittest.TestCase):
         self.assertEqual(problems, [])
 
 
+class HindiNames(unittest.TestCase):
+    def test_hindi_ingredients_are_kept(self):
+        r, _ = check_recipe({"ingredients": [{"name": "घी", "amount": "2 चम्मच", "quote": "दो चम्मच घी गरम करें"},
+                                             {"name": "घी", "amount": "3 चम्मच", "quote": "तीन चम्मच घी डालें"}]},
+                            "दो चम्मच घी गरम करें फिर तीन चम्मच घी डालें", [])
+        self.assertEqual([i["name"] for i in r["ingredients"]], ["घी"])
+        self.assertIn("+", r["ingredients"][0]["amount"])
+
+
 class Complete(unittest.TestCase):
     def test_steps_ingredients_end_up_in_the_list(self):
         r = {"ingredients": [{"name": "Mustard Oil", "amount": "2 Laddle"}, {"name": "Green chilies", "amount": "4"},

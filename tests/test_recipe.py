@@ -84,9 +84,9 @@ class Numbers(unittest.TestCase):
         said = "कढ़ाई में चार टेबल स्पून घी डाल दे 250 ग्राम मावा एक कप दूध"
         facts = [{"ingredient": "salt", "estimate": {"low": 12, "high": 16, "label": "about 2.4–3.2 tsp"}}]
         recipe = {"ingredients": [
-            {"name": "ghee", "amount": "4 tbsp"},
-            {"name": "mawa", "amount": "250 g"},
-            {"name": "milk", "amount": "1 cup"},
+            {"name": "ghee", "amount": "4 tbsp", "quote": "चार टेबल स्पून घी डाल दे"},
+            {"name": "mawa", "amount": "250 g", "quote": "डाल दे 250 ग्राम मावा"},
+            {"name": "milk", "amount": "1 cup", "quote": "250 ग्राम मावा एक कप दूध"},
             {"name": "salt", "amount": "about 2.4–3.2 tsp"},
             {"name": "sugar", "amount": "300 g"},           # in her description, not her words
             {"name": "dry fruits", "amount": "as the cook judges it"}]}
@@ -123,7 +123,7 @@ class Sources(unittest.TestCase):
                  {"ingredient": "Onion", "caption": "3 Onions", "estimate": None}]
         r = {"ingredients": [{"name": "Ghee", "amount": "about 40–70 ml", "source": "said"},
                              {"name": "Mustard Oil", "amount": "2 Laddle", "source": "said"},
-                             {"name": "Tomato", "amount": "3", "source": "shown"},
+                             {"name": "Tomato", "amount": "3", "source": "shown", "quote": "एक प्याज के लिए तीन टमाटर"},
                              {"name": "Paneer", "amount": "as the cook judges it", "source": "said"},
                              {"name": "Cardamom", "amount": "6 pods", "source": "said"}]}
         r, problems = check_recipe(r, "एक प्याज के लिए तीन टमाटर", facts)
@@ -150,9 +150,29 @@ class SaagFixes(unittest.TestCase):
 
     def test_inferred_amount_stays_estimated(self):
         r = {"ingredients": [{"name": "Spinach", "amount": "500 g (as much as the sarson)", "source": "estimated"},
-                             {"name": "Sarson", "amount": "500 g", "source": "said"}]}
+                             {"name": "Sarson", "amount": "500 g", "source": "said", "quote": "500 ग्राम सरसों"}]}
         r, _ = check_recipe(r, "500 ग्राम सरसों", [])
         self.assertEqual([i["source"] for i in r["ingredients"]], ["estimated", "said"])
+
+
+class SaagStream(unittest.TestCase):
+    """From the streamed Saag run: spoons became tablespoons, and bathua took the sarson's 500 g."""
+    said = "500 ग्राम सरसों के पत्ते लेने हैं उतना ही बथुआ डाल दीजिए दो चम्मच घी गरम करें एक छोटी चम्मच नमक"
+
+    def test_spoon_sizes_only_as_said(self):
+        r = {"ingredients": [{"name": "Ghee", "amount": "2 tablespoons", "quote": "दो चम्मच घी गरम करें"},
+                             {"name": "Salt", "amount": "1 teaspoon", "quote": "एक छोटी चम्मच नमक"}],
+             "steps": [{"text": "Heat 2 tablespoons of ghee.", "quote": "दो चम्मच घी गरम करें"}]}
+        r, _ = check_recipe(r, self.said, [])
+        self.assertEqual([i["amount"] for i in r["ingredients"]], ["2 spoons", "1 teaspoon"])   # she did say छोटी चम्मच
+        self.assertEqual(r["steps"][0]["text"], "Heat 2 spoons of ghee.")
+
+    def test_borrowed_number_is_not_said(self):
+        r = {"ingredients": [{"name": "Sarson", "amount": "500 grams", "source": "said", "quote": "500 ग्राम सरसों के पत्ते"},
+                             {"name": "Bathua", "amount": "500 grams", "source": "said", "quote": "उतना ही बथुआ डाल दीजिए"}]}
+        r, problems = check_recipe(r, self.said, [])
+        self.assertEqual([i["source"] for i in r["ingredients"]], ["said", "estimated"])   # "as much as the sarson"
+        self.assertEqual(problems, [])
 
 
 class Complete(unittest.TestCase):

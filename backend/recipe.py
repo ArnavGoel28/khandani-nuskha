@@ -36,7 +36,8 @@ Below is what the cook said (time in seconds: words), and FACTS measured from th
 Write in simple English. Keep the cook's own Hindi words in brackets where they carry meaning.
 Use ONLY quantities that appear in the cook's words or in FACTS. A fact's "caption" is the amount written
 on screen in the video: use it as that ingredient's amount, with source "shown".
-Each step is one action, and comes with "quote": the cook's exact words it is based on, copied from
+Each step is one action in one short sentence, never a paragraph: a cook does it, then reads the next
+(a 6-minute video is usually 10-15 steps). Each step comes with "quote": the cook's exact words it is based on, copied from
 WHAT THE COOK SAID. Write only what that quote says; add nothing the cook did not say. If an amount is unknown, write "as the cook judges it".
 When the cook says an amount, use the cook's amount, never a FACTS estimate for the same ingredient.
 Translate spoons exactly as said: छोटी चम्मच = teaspoon; बड़ा चम्मच or टेबलस्पून = tablespoon; plain चम्मच = spoon.
@@ -48,7 +49,8 @@ Copy each "quote" in Devanagari letters, never as \\u escape codes (they use up 
 Names and amounts stay in English, with the cook's Hindi words in brackets, e.g. "3 spoons (तीन चम्मच)".
 Reply with JSON only:
 {{"title": "...",
-  "ingredients": [{{"name": "...", "amount": "...", "source": "said" | "shown" | "estimated" | "unknown", "t": <seconds or null>}}],
+  "ingredients": [{{"name": "...", "amount": "...", "source": "said" | "shown" | "estimated" | "unknown", "t": <seconds or null>,
+                    "quote": "<the cook's exact words that give this amount, or null>"}}],
   "steps": [{{"text": "...", "quote": "<the cook's exact words>", "t": <seconds where it happens>, "cue": <FACTS index or null>}}]}}
 
 WHAT THE COOK SAID:
@@ -279,6 +281,23 @@ def _grams(toks, n=3):
     return {tuple(toks[i:i + n]) for i in range(len(toks) - n + 1)}
 
 
+TABLESPOON_WORDS = ["टेबलस्पून", "टेबल स्पून", "tablespoon", "tbsp", "बड़ा चम्मच", "बड़े चम्मच", "बड़ी चम्मच"]
+TEASPOON_WORDS = ["टीस्पून", "टी स्पून", "teaspoon", "tsp", "छोटी चम्मच", "छोटा चम्मच", "छोटे चम्मच"]
+
+
+def spoons_as_said(recipe, said_text):
+    """A spoon size the cook never said becomes a plain spoon: Nova turns चम्मच into "tablespoon"."""
+    said = norm(said_text or "")
+    for words, pattern in ((TABLESPOON_WORDS, r"\b(?:table ?spoon|tbsp)(s?)\b"), (TEASPOON_WORDS, r"\b(?:tea ?spoon|tsp)(s?)\b")):
+        if any(norm(w) in said for w in words):
+            continue
+        fix = lambda text: re.sub(pattern, r"spoon\1", str(text), flags=re.I)
+        for ing in recipe.get("ingredients", []):
+            ing["amount"] = fix(ing.get("amount", ""))
+        for step in recipe.get("steps", []):
+            step["text"] = fix(step.get("text", ""))
+
+
 def quote_found(quote, said_text):
     """The step's quote is really in the transcript: most of its words, including a 3-word run in order."""
     q = norm(str(quote or "")).split()
@@ -308,6 +327,7 @@ def check_recipe(recipe, said_text, facts):
     said    - the cook's words
     unverified - nowhere: flagged as a problem.
     Returns the recipe with 'verified' set per ingredient and a list of problems."""
+    spoons_as_said(recipe, said_text)
     said = numbers_in(said_text)
     problems = []
     for ing in recipe.get("ingredients", []):
@@ -321,11 +341,14 @@ def check_recipe(recipe, said_text, facts):
             ing["source"] = "shown"
         elif any(nums <= _fact_numbers(f) for f in mine if f.get("estimate")):
             ing["source"] = "estimated"
-        elif nums <= said:
-            ing["source"] = "said"
+        elif nums <= said and quote_found(ing.get("quote"), said_text) and nums <= numbers_in(ing.get("quote")):
+            ing["source"] = "said"                 # the number is in the cook's own words about this ingredient
+        elif claimed in ("estimated", "said") and nums <= said:
+            ing["source"] = "estimated"            # worked out from what was said ("as much as the sarson")
         else:
             ing["source"] = "unverified"
-            problems.append(f"{name}: {sorted(nums - said)} not found in the cook's words or measurements")
+            missing = sorted(nums - said) or sorted(nums)
+            problems.append(f"{name}: {missing} not found in the cook's words about it, or in measurements")
         if claimed == "estimated" and ing["source"] in ("said", "shown"):
             ing["source"] = "estimated"          # the model may say less than code can prove, never more
         ing["verified"] = ing["source"] != "unverified"

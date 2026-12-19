@@ -251,7 +251,7 @@ button:focus-visible, .link:focus-visible, .pick input:focus-visible + span { ou
 /* a part that just arrived writes itself in, left to right, like a pen across the line */
 /* dadi-ji in the margin, telling each step in a speech bubble, like a storybook */
 .tell { display: flex; align-items: flex-start; gap: .35rem; }
-.dadi { flex: 0 0 4rem; height: calc(var(--lh) * 2); margin-top: 2px; transform-origin: 50% 100%; animation: nod 5s ease-in-out infinite; }
+.dadi { flex: 0 0 4.2rem; height: calc(var(--lh) * 2.3); margin-top: 2px; transform-origin: 50% 100%; animation: nod 5s ease-in-out infinite; }
 .dadi .eyes { transform-box: fill-box; transform-origin: center; animation: blink 4.5s infinite; }
 .bubble { position: relative; margin: 0; padding: 0 .7rem; background: rgba(255, 252, 242, .72);
   border: 1.5px solid var(--ink-soft); border-radius: 1.1rem 1.1rem 1.1rem .3rem; }

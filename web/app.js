@@ -579,9 +579,18 @@ function recipeBlocks({ id, recipe: r, shots = {}, stepPics = {}, stepShots = []
   const facts = r.facts || [], m = r.metrics || {}, problems = r.problems || [];
   const writing = !!r.writing;                 // Nova is still writing the rest
   const stepBlocks = () => {
-    const out = [], had = (seen[id] ||= new Set());
-    (r.steps || []).forEach((s, n) => {
-      const f = s.cue == null ? null : facts[s.cue];
+    const out = [], had = (seen[id] ||= new Set()), steps = r.steps || [];
+    // Each measured moment sits under a step: the one Nova named, else the step just before it in the video.
+    const factOf = new Map();
+    steps.forEach((s, n) => { if (s.cue != null && facts[s.cue]) factOf.set(n, facts[s.cue]); });
+    const placed = new Set(factOf.values());
+    facts.forEach((f) => {
+      if (placed.has(f) || f.t == null) return;
+      const n = steps.findLastIndex((s) => s.t != null && s.t <= f.t + 1);
+      if (n >= 0 && !factOf.has(n)) factOf.set(n, f);
+    });
+    steps.forEach((s, n) => {
+      const f = factOf.get(n) || null;
       const cuePics = f ? shots[f.t] || shots[s.cue] || [] : [];   // older diaries keyed them by cue number
       const pic = stepPics[s.t] || stepShots[n];
       const photo = !cuePics.length && pic                 // the cue's own frames already show this step

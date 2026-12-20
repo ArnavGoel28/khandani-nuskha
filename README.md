@@ -11,15 +11,26 @@ Winter is when families cook sarson ka saag, gajar ka halwa and pinni the way th
 by feel, and when those recipes, never written down, are lost a little more each year. Khandani Nuskha
 writes one down while the person who knows it is still cooking.
 
-Built for Winter Hacks 2026 (WeMakeDevs × AWS Builder Center). Full writeup coming; the build so far is
-in [docs/DEVLOG.md](docs/DEVLOG.md) and the plan in [docs/PLAN.md](docs/PLAN.md).
+Built for Winter Hacks 2026 (WeMakeDevs × AWS Builder Center). Live: https://dnglaenyg4lfi.cloudfront.net ·
+writeup: [docs/WRITEUP.md](docs/WRITEUP.md) · build log: [docs/DEVLOG.md](docs/DEVLOG.md).
 
 ## How it works on AWS
 
-Browser → S3 (presigned upload) → Amazon Transcribe (Hindi + English word timings) → cue finder (plain
-code) → the browser grabs frames at those moments → Amazon Nova Lite on Bedrock looks at only those
-frames → quantity table and number checker (plain code) → recipe saved to S3. Lambda (ARM64) behind a
-Function URL; the site is served from S3 through CloudFront; everything is deployed with AWS SAM.
+1. **In the browser:** the video never leaves the device. The page takes out only the sound, in 100-second
+   parts, and decodes photos straight from the file with WebCodecs (so it keeps working in a background tab).
+2. **Amazon S3:** the sound parts go up through presigned uploads, and are deleted within a day.
+3. **Amazon Transcribe** (Hindi and English, even mixed in one sentence; all parts at once) gives each word with its time.
+4. **Cue finder** (plain code) picks the moments that matter: *thoda sa*, *itna*, *jab tak golden na ho jaye*.
+   The browser photographs only those moments.
+5. **Amazon Nova Lite on Bedrock** looks at those few photos: which spoon, how full, what colour.
+6. **One streamed Nova call** writes the whole recipe in the cook's own language; steps appear in the diary
+   while it is still writing.
+7. **Number checker** (plain code) marks every amount: *said in the video*, *estimated from the video*, or
+   *couldn't verify*. It never lets the model invent a number she didn't say.
+
+**AWS Lambda** (ARM64) behind a Function URL runs it; **Amazon Cognito** signs people in; **Amazon DynamoDB**
+keeps the daily limits; the site is served from S3 through **Amazon CloudFront**; it is all one **AWS SAM**
+template. Daily limits keep the bill under $5 a month.
 
 ## Run it
 
@@ -32,8 +43,11 @@ Function URL; the site is served from S3 through CloudFront; everything is deplo
 
 ## Credits
 
-- Demo footage: **Nisha Madhulika**, *Gajar ka Halwa*, https://youtu.be/LKzDV94y4p4. Used to test and
-  demonstrate; the video is not stored in this repository.
+- Demo footage: **Nisha Madhulika** (YouTube): *Gajar ka Halwa*, https://youtu.be/LKzDV94y4p4, and *Sarson ka
+  Saag*. Used to test and demonstrate; the videos are not stored in this repository.
+- Dadi-ji, the diary's narrator: illustrations made for this project with Google Gemini, cut out by
+  `scripts/cutout.py`. She is a character, not any real person.
+- [mp4box.js](https://github.com/gpac/mp4box.js) (BSD-3-Clause) reads the video file for WebCodecs, in `web/vendor/mp4box`.
 - Fonts: [Kalam](https://fonts.google.com/specimen/Kalam) and
   [Tiro Devanagari Hindi](https://fonts.google.com/specimen/Tiro+Devanagari+Hindi), SIL Open Font License, via Google Fonts.
 - Music and sounds are synthesized in the browser; no recordings are used.

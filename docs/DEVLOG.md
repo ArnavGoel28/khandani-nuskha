@@ -1,10 +1,10 @@
 # Dev log
 
 Every request, decision and change made while building Khandani Nuskha (working name: Andaaz Se) for Winter Hacks 2026
-(WeMakeDevs × AWS Builder Center, 17–20 Dec 2026). Built solo, pairing with Claude Code:
-the ideas and every decision were the builder's; Claude Code proposed and wrote the technology.
+(WeMakeDevs × AWS Builder Center, 17–20 Dec 2026). Built solo:
+the ideas and every decision were the builder's. The AI tools used are listed in [WRITEUP.md](WRITEUP.md).
 
-Ground rule set on day one: *ideas are ours, technology is Claude's; stand out on UI and graphics;
+Ground rule set on day one: *the ideas are ours; stand out on UI and graphics;
 use the same technology as everyone but spend the most care on cost and latency.*
 
 ---

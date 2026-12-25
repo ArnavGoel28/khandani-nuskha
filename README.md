@@ -52,4 +52,3 @@ template. Daily limits keep the bill under $5 a month.
   [Tiro Devanagari Hindi](https://fonts.google.com/specimen/Tiro+Devanagari+Hindi), SIL Open Font License, via Google Fonts.
 - Music and sounds are synthesized in the browser; no recordings are used.
 - Sample recipes in the diary are made-up data to show how it works.
-- Built with Claude Code (Anthropic) as an AI pair programmer.

@@ -42,6 +42,10 @@ the heavy video work (WebCodecs), and daily limits keep the whole app under $5 a
   amounts are marked, not hidden.
 - Hindi end to end: transcripts, steps written in Devanagari, and ingredient names kept when matching.
 
+## AI tools used
+
+Claude Code.
+
 ## Links
 
 - Live: https://dnglaenyg4lfi.cloudfront.net
